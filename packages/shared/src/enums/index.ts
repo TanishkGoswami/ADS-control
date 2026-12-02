@@ -70,7 +70,8 @@ export enum UserRole {
   ADMIN = 'ADMIN',
   FINANCE = 'FINANCE',
   ADS_MANAGER = 'ADS_MANAGER',
-  VIEWER = 'VIEWER'
+  VIEWER = 'VIEWER',
+  CLIENT = 'CLIENT'
 }
 
 export enum LeftoverResolutionAction {

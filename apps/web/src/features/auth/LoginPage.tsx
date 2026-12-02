@@ -5,10 +5,7 @@ import {
   ArrowRight,
   AlertCircle,
   Eye,
-  EyeOff,
-  Zap,
-  TrendingUp,
-  Wallet
+  EyeOff
 } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { Link } from 'react-router-dom';
@@ -24,7 +21,7 @@ export const LoginPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailOrUsername.trim()) {
-      setError('Please enter your company email or username');
+      setError('Please enter your email or username');
       return;
     }
     setError(null);
@@ -36,12 +33,6 @@ export const LoginPage: React.FC = () => {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const handleQuickLogin = (roleIdentifier: string, defaultPass = 'demo123') => {
-    setEmailOrUsername(roleIdentifier);
-    setPassword(defaultPass);
-    setError(null);
   };
 
   return (
@@ -84,7 +75,7 @@ export const LoginPage: React.FC = () => {
                 autoFocus
                 value={emailOrUsername}
                 onChange={(e) => setEmailOrUsername(e.target.value)}
-                placeholder="name@metabull.com or username"
+                placeholder="name@example.com or username"
                 className="w-full pl-9 pr-3 py-2.5 bg-white border border-[#eaedf1] rounded-[5px] text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] transition-colors"
               />
             </div>
@@ -135,60 +126,6 @@ export const LoginPage: React.FC = () => {
             )}
           </button>
         </form>
-
-        {/* Quick One-Click Sign In Roles */}
-        <div className="pt-2 border-t border-[#f1f4f7] space-y-2">
-          <div className="text-[10px] font-semibold text-[#94a3b8] uppercase tracking-wider text-center">
-            Quick Demo Access
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('admin@metabull.com')}
-              className="p-2 rounded-[5px] bg-[#f8fafc] hover:bg-[#f1f5f9] border border-[#eaedf1] transition-colors text-center cursor-pointer"
-            >
-              <div className="w-5 h-5 rounded-[4px] bg-blue-50 text-[#0064e0] flex items-center justify-center mx-auto mb-1">
-                <Zap className="w-3 h-3" />
-              </div>
-              <div className="text-[11px] font-bold text-[#0f172a]">Admin</div>
-              <div className="text-[9px] text-[#64748b]">Master View</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('ads_manager_01')}
-              className="p-2 rounded-[5px] bg-[#f8fafc] hover:bg-[#f1f5f9] border border-[#eaedf1] transition-colors text-center cursor-pointer"
-            >
-              <div className="w-5 h-5 rounded-[4px] bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-1">
-                <TrendingUp className="w-3 h-3" />
-              </div>
-              <div className="text-[11px] font-bold text-[#0f172a]">Ads Lead</div>
-              <div className="text-[9px] text-[#64748b]">Campaigns</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('finance_ops')}
-              className="p-2 rounded-[5px] bg-[#f8fafc] hover:bg-[#f1f5f9] border border-[#eaedf1] transition-colors text-center cursor-pointer"
-            >
-              <div className="w-5 h-5 rounded-[4px] bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-1">
-                <Wallet className="w-3 h-3" />
-              </div>
-              <div className="text-[11px] font-bold text-[#0f172a]">Finance</div>
-              <div className="text-[9px] text-[#64748b]">Reconciliation</div>
-            </button>
-          </div>
-        </div>
-
-        {/* Legal Footer */}
-        <div className="pt-2 flex items-center justify-center text-[11px] text-[#94a3b8] border-t border-[#f1f4f7]">
-          <div className="flex items-center gap-2 font-sans">
-            <Link to="/privacy" className="text-[#64748b] hover:text-[#0064e0] hover:underline transition-colors">Privacy</Link>
-            <span>·</span>
-            <Link to="/terms" className="text-[#64748b] hover:text-[#0064e0] hover:underline transition-colors">Terms</Link>
-          </div>
-        </div>
       </div>
     </div>
   );

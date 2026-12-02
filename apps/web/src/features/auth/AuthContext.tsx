@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { AuthUser, getCurrentUserApi, loginApi } from '../../lib/api';
+import { SWRCache } from '../../lib/swr-cache';
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -40,7 +41,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (active) { setToken(null); setUser(null); localStorage.removeItem('auth_token'); localStorage.removeItem('auth_user'); }
       } finally { if (active) setIsLoading(false); }
     };
-    const unauthorized = () => { setToken(null); setUser(null); };
+    const unauthorized = () => { SWRCache.invalidate(''); setToken(null); setUser(null); };
     window.addEventListener('auth:unauthorized', unauthorized);
     void restore();
     return () => { active = false; window.removeEventListener('auth:unauthorized', unauthorized); };
@@ -50,6 +51,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setIsLoading(true);
     try {
       const res = await loginApi({ emailOrUsername, password });
+      SWRCache.invalidate('');
       setUser(res.user);
       setToken(res.token);
       localStorage.setItem('auth_token', res.token);
@@ -60,6 +62,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
+    SWRCache.invalidate('');
     setUser(null);
     setToken(null);
     localStorage.removeItem('auth_token');

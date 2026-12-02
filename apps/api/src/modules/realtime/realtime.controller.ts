@@ -14,7 +14,7 @@ export class RealtimeController {
     // 1. Business events from RealtimeService
     const events$ = this.realtimeService.getStream().pipe(
       map((event) => ({
-        data: event,
+        data: { type: event.type, timestamp: event.timestamp },
         type: 'message'
       }))
     );

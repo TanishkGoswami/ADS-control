@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength, IsArray } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength, IsArray, IsIn } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateUserDto {
@@ -20,6 +20,7 @@ export class CreateUserDto {
   @ApiProperty({ example: 'ADS_MANAGER', default: 'ADS_MANAGER', enum: ['ADMIN', 'FINANCE', 'ADS_MANAGER', 'VIEWER'] })
   @IsOptional()
   @IsString()
+  @IsIn(['ADMIN', 'FINANCE', 'ADS_MANAGER', 'VIEWER'])
   role?: string;
 
   @ApiProperty({ example: 'org-1', required: false })

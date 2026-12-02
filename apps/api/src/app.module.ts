@@ -6,6 +6,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { LedgerModule } from './modules/ledger/ledger.module';
 import { AllocationsModule } from './modules/allocations/allocations.module';
 import { ClientsModule } from './modules/clients/clients.module';
+import { ClientPortalModule } from './modules/client-portal/client-portal.module';
 import { VendorsModule } from './modules/vendors/vendors.module';
 import { MetaModule } from './modules/meta/meta.module';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module';
@@ -31,6 +32,7 @@ import { RealtimeModule } from './modules/realtime/realtime.module';
     LedgerModule,
     AllocationsModule,
     ClientsModule,
+    ClientPortalModule,
     VendorsModule,
     MetaModule,
     MetaFundingModule,

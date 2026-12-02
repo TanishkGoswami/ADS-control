@@ -51,6 +51,7 @@ model UserProfile {
   authUserId     String   @unique @map("auth_user_id")
   name           String
   email          String
+  clientId       String?  @unique @map("client_id")
   passwordHash   String?  @map("password_hash")
   role           String   @default("ADS_MANAGER")
   status         String   @default("ACTIVE")
@@ -59,6 +60,7 @@ model UserProfile {
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   organization      Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client            Client?                 @relation(fields: [clientId], references: [id], onDelete: SetNull)
   auditLogs         AuditLog[]
   metaConnections   MetaConnection[]
   adAccountAccess   UserAdAccountAccess[]
@@ -228,6 +230,7 @@ model AdAccount {
   businessPortfolio  BusinessPortfolio?       @relation(fields: [businessPortfolioId], references: [id])
   statusHistory      AdAccountStatusHistory[]
   metaCampaigns      MetaCampaign[]
+  clientCampaigns    ClientCampaign[]
   spendFacts         SpendFact[]
   jobAllocations     ClientJobAllocation[]
   fundLots           FundLot[]
@@ -310,6 +313,8 @@ model Client {
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  portalUser         UserProfile?
+  portalCampaigns    ClientCampaign[]
   wallet             ClientWallet?
   payments           ClientPayment[]
   jobs               ClientJob[]
@@ -317,6 +322,22 @@ model Client {
 
   @@unique([organizationId, clientReference])
   @@map("clients")
+}
+
+model ClientCampaign {
+  id             String    @id @default(uuid())
+  clientId       String    @map("client_id")
+  adAccountId    String    @map("ad_account_id")
+  metaCampaignId String    @map("meta_campaign_id")
+  name           String
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  client         Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  adAccount      AdAccount @relation(fields: [adAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([adAccountId, metaCampaignId])
+  @@index([clientId])
+  @@map("client_campaigns")
 }
 
 model ClientWallet {

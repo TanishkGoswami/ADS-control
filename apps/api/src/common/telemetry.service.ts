@@ -64,7 +64,9 @@ export class TelemetryService implements NestMiddleware {
       memoryHeapMb: (memory.heapUsed / 1024 / 1024).toFixed(1),
       memoryRssMb: (memory.rss / 1024 / 1024).toFixed(1),
       nodeVersion: process.version,
-      records: TelemetryService.records
+      records: TelemetryService.records.map(({ id, timestamp, method, statusCode, durationMs }) => ({
+        id, timestamp, method, statusCode, durationMs, path: '[hidden]'
+      }))
     };
   }
 }

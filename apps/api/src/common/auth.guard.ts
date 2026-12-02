@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Inject, Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { AuthPrincipal } from '@ads-control/shared';
 import { createHash } from 'node:crypto';
@@ -25,7 +25,7 @@ export class AuthGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest<any>();
     const path = String(request.path || request.url || '');
-    if (path.startsWith('/api/docs') || path === '/api/telemetry/data') return true;
+    if (path === '/api/docs' || path.startsWith('/api/docs/') || path === '/api/docs-json' || path === '/api/docs-yaml') return true;
 
     const header = request.headers?.authorization;
     if (typeof header !== 'string' || !header.startsWith('Bearer ')) throw new UnauthorizedException('Valid bearer token required');
@@ -37,20 +37,21 @@ export class AuthGuard implements CanActivate {
 
     // 1. Check ultra-fast cache first (<0.1ms)
     const cachedActor = await this.cache.get<AuthPrincipal>(sessionCacheKey);
-    if (cachedActor) {
-      request.actor = cachedActor;
-      return true;
-    }
+    if (cachedActor && cachedActor.role !== 'CLIENT') return this.authorize(context, cachedActor);
 
     // 2. Query DB if not in cache
     const now = new Date();
     const webSession = await this.prisma.webSession.findUnique({
       where: { tokenHash },
-      include: { user: true, organization: true }
+      include: { user: { include: { client: true } }, organization: true }
     });
 
     let actor: AuthPrincipal | undefined;
     if (webSession && !webSession.revokedAt && webSession.expiresAt > now && webSession.user.status === 'ACTIVE' && webSession.organization.status === 'ACTIVE') {
+      if (webSession.user.role === 'CLIENT' &&
+          (webSession.user.client?.status !== 'ACTIVE' || webSession.user.client.organizationId !== webSession.organizationId)) {
+        throw new UnauthorizedException('Client account is inactive');
+      }
       actor = { userId: webSession.userId, organizationId: webSession.organizationId, role: webSession.user.role, sessionKind: 'WEB' };
       
       // Debounce DB write for lastSeenAt asynchronously
@@ -64,7 +65,7 @@ export class AuthGuard implements CanActivate {
         where: { tokenHash },
         include: { user: true, organization: true }
       });
-      if (device && !device.revokedAt && device.expiresAt > now && device.user.status === 'ACTIVE' && device.organization.status === 'ACTIVE') {
+      if (device && device.user.role !== 'CLIENT' && !device.revokedAt && device.expiresAt > now && device.user.status === 'ACTIVE' && device.organization.status === 'ACTIVE') {
         actor = { userId: device.userId, organizationId: device.organizationId, role: device.user.role, sessionKind: 'EXTENSION', deviceId: device.id };
       }
     }
@@ -72,9 +73,17 @@ export class AuthGuard implements CanActivate {
     if (!actor) throw new UnauthorizedException('Session is expired, revoked, or inactive');
 
     // 3. Cache valid session for 180s (3 minutes)
-    await this.cache.set(sessionCacheKey, actor, 180);
+    if (actor.role !== 'CLIENT') await this.cache.set(sessionCacheKey, actor, 180);
+    return this.authorize(context, actor);
+  }
 
-    request.actor = actor;
+  private authorize(context: ExecutionContext, actor: AuthPrincipal): boolean {
+    const targets = [context.getHandler(), context.getClass()];
+    if ((actor.role === 'CLIENT' && !this.reflector.getAllAndOverride('auth:client-allowed', targets)) ||
+        (this.reflector.getAllAndOverride('auth:admin-only', targets) && (actor.role !== 'ADMIN' || actor.sessionKind !== 'WEB'))) {
+      throw new ForbiddenException('Access denied');
+    }
+    context.switchToHttp().getRequest().actor = actor;
     return true;
   }
 }

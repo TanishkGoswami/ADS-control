@@ -1,7 +1,7 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Patch, Delete, Body, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ClientsService } from './clients.service';
-import { CreateClientInput, UpdateClientInput, RecordClientPaymentInput } from '@ads-control/shared';
+import { CreateClientInput, UpdateClientInput, RecordClientPaymentSchema } from '@ads-control/shared';
 import type { AuthPrincipal } from '@ads-control/shared';
 import { CurrentActor } from '../../common/current-actor.decorator';
 
@@ -44,7 +44,9 @@ export class ClientsController {
 
   @Post('payments')
   @ApiOperation({ summary: 'Record payment and credit client wallet' })
-  async recordPayment(@CurrentActor() actor: AuthPrincipal, @Body() body: { payment: RecordClientPaymentInput }) {
-    return this.clientsService.recordPayment(actor.organizationId, body.payment);
+  async recordPayment(@CurrentActor() actor: AuthPrincipal, @Body() body: { payment?: unknown }) {
+    const parsed = RecordClientPaymentSchema.safeParse(body?.payment);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues[0].message);
+    return this.clientsService.recordPayment(actor.organizationId, parsed.data);
   }
 }

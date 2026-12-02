@@ -98,13 +98,12 @@ export class LedgerService {
       // 3. Create Entries
       await tx.financialLedgerEntry.createMany({
         data: dto.entries.map((entry) => ({
-          organizationId: orgId,
           transactionId: transaction.id,
           accountId: accountIds.get(entry.accountCode)!,
           entryType: entry.entryType,
           amountMinor: BigInt(entry.amountMinor),
           currencyCode: dto.currencyCode || 'INR'
-        }))
+        } satisfies Prisma.FinancialLedgerEntryCreateManyInput))
       });
 
       return transaction;

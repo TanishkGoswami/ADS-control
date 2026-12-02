@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { CommandPalette } from './components/CommandPalette';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { MetaAssetsPage } from './features/meta/MetaAssetsPage';
+import { ClientPortalPage } from './features/client-portal/ClientPortalPage';
 import { ClientsPage } from './features/clients/ClientsPage';
 import { VendorsPage } from './features/vendors/VendorsPage';
 import { LedgerPage } from './features/finance/LedgerPage';
@@ -57,10 +58,6 @@ const AppRoutes: React.FC = () => {
   const canManageFunding = isAdmin || isFinance || isAdsManager;
   const canManageClients = isAdmin || isFinance || isAdsManager;
 
-  if (location.pathname.startsWith('/auth/meta/callback')) {
-    return <MetaCallbackPage />;
-  }
-
   if (location.pathname === '/privacy') {
     return <LegalPage type="privacy" />;
   }
@@ -72,6 +69,10 @@ const AppRoutes: React.FC = () => {
   if (!isAuthenticated) {
     return <LoginPage />;
   }
+
+  if (user?.role === 'CLIENT') return <ClientPortalPage key={user.id} />;
+
+  if (location.pathname.startsWith('/auth/meta/callback')) return <MetaCallbackPage />;
 
   const handleSync = async () => {
     setIsSyncing(true);

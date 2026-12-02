@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Plus, RotateCcw, CreditCard, UserPlus, Download, RefreshCw, Info, CheckCircle2, Circle, Layers, Receipt, Sliders, Edit3, Trash2, AlertTriangle } from 'lucide-react';
+import { Users, Plus, CreditCard, UserPlus, Download, RefreshCw, Info, Layers, Receipt, Sliders, Edit3, Trash2, AlertTriangle } from 'lucide-react';
 import {
   fetchClients,
   createClientApi,
@@ -13,11 +13,15 @@ import {
 import { formatINR, ClientDto, AdAccountDto } from '@ads-control/shared';
 import { exportToCSV } from '../../lib/export';
 import { AccountMultiSelect } from './AccountMultiSelect';
+import { ClientPortalSettings } from '../client-portal/ClientPortalSettings';
 import { useAuth } from '../auth/AuthContext';
 import { InfoTooltip } from '../../components/InfoTooltip';
 
 export const ClientsPage: React.FC = () => {
   const { user } = useAuth();
+  const canManagePortal = user?.role === 'ADMIN' || user?.role === 'ADS_MANAGER';
+  const [view, setView] = useState<'portal' | 'funding'>('portal');
+  const showPortal = canManagePortal && view === 'portal';
   const [clients, setClients] = useState<ClientDto[]>([]);
   const [selectedClient, setSelectedClient] = useState<ClientDto | null>(null);
   const [adAccounts, setAdAccounts] = useState<AdAccountDto[]>([]);
@@ -32,7 +36,7 @@ export const ClientsPage: React.FC = () => {
   const [adjustAmountRupees, setAdjustAmountRupees] = useState<string>('');
   const [resolutionAction, setResolutionAction] = useState<string>('RETURN_TO_WALLET');
 
-  // Onboard Client Form State
+  // Add client Form State
   const [newClientName, setNewClientName] = useState<string>('');
   const [newCompanyName, setNewCompanyName] = useState<string>('');
   const [newClientEmail, setNewClientEmail] = useState<string>('');
@@ -127,44 +131,26 @@ export const ClientsPage: React.FC = () => {
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedClient) return;
+    if (!selectedClient || isSubmitting) return;
     setFormError('');
     setIsSubmitting(true);
 
-    const totalAmount = parseFloat(paymentAmount) || 0;
-    const fee = parseFloat(serviceFee) || 0;
-    const adsFundPaise = BigInt(Math.round((totalAmount - fee) * 100));
-
     try {
-      // Optimistic instant UI update
-      setSelectedClient((prev: ClientDto | null) => {
-        if (!prev) return prev;
-        const newBal = (BigInt(prev.walletBalanceMinor || 0) + adsFundPaise).toString();
-        return { ...prev, walletBalanceMinor: newBal };
-      });
-      setClients((prev: ClientDto[]) =>
-        prev.map((c) =>
-          c.id === selectedClient.id
-            ? { ...c, walletBalanceMinor: (BigInt(c.walletBalanceMinor || 0) + adsFundPaise).toString() }
-            : c
-        )
-      );
-      setShowPaymentModal(false);
-      setPaymentRef('');
-
       await recordClientPaymentApi({
         clientId: selectedClient.id,
-        amountRupees: totalAmount,
-        serviceFeeRupees: fee,
-        paymentReference: paymentRef || `PAY-${Date.now().toString().slice(-4)}`
+        amountRupees: Number(paymentAmount),
+        serviceFeeRupees: Number(serviceFee),
+        paymentReference: paymentRef.trim() || `PAY-${Date.now()}`
       });
 
-      // Background silent refresh to sync actual state
-      loadData(true);
+      setShowPaymentModal(false);
+      setPaymentAmount('');
+      setServiceFee('');
+      setPaymentRef('');
+      await loadData(true);
     } catch (err: any) {
-      setFormError(err?.response?.data?.message || err.message || 'Payment could not be recorded.');
-      // Re-sync on failure
-      loadData(true);
+      const message = err?.response?.status < 500 ? err.response.data?.message : null;
+      setFormError(message || 'Could not save the payment. Check the receipt list before trying again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -355,20 +341,20 @@ export const ClientsPage: React.FC = () => {
 
   return (
     <div className="space-y-3 pb-8">
-      {formError && !showAllocateModal && <div role="alert" className="fixed right-4 top-16 z-[70] max-w-sm border border-rose-200 bg-white px-3 py-2 text-xs text-rose-700 shadow-lg"><div className="flex items-start justify-between gap-3"><span>{formError}</span><button type="button" onClick={() => setFormError('')} aria-label="Dismiss error">×</button></div></div>}
+      {formError && !showAllocateModal && !showPaymentModal && <div role="alert" className="fixed right-4 top-16 z-[70] max-w-sm border border-rose-200 bg-white px-3 py-2 text-xs text-rose-700 shadow-lg"><div className="flex items-start justify-between gap-3"><span>{formError}</span><button type="button" onClick={() => setFormError('')} aria-label="Dismiss error">×</button></div></div>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
             <Users className="w-4 h-4 text-[#0064e0]" />
-            <span>Client Control & Budget Wallets</span>
+            <span>Clients</span>
           </h1>
           <p className="text-[11px] text-[#64748b] mt-0.5">
-            Client payment receipts, advertising wallets, allocations, and leftover sweeps.
+            Manage client access and ad budgets.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => loadData(false)}
             disabled={isLoading}
@@ -394,18 +380,10 @@ export const ClientsPage: React.FC = () => {
             className="meta-btn-secondary flex items-center gap-1.5"
           >
             <UserPlus className="w-3.5 h-3.5" />
-            <span>Onboard Client</span>
+            <span>Add client</span>
           </button>
 
-          {selectedClient && (
-            <button
-              onClick={() => setShowPaymentModal(true)}
-              className="meta-btn-buy flex items-center gap-1.5"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              <span>Record Payment</span>
-            </button>
-          )}
+
         </div>
       </div>
 
@@ -418,87 +396,34 @@ export const ClientsPage: React.FC = () => {
         <div className="p-8 text-center bg-white border border-[#d9e0e8] rounded-none space-y-3">
           <div className="text-xs font-bold text-[#0a1317]">No clients onboarded yet</div>
           <p className="text-[11px] text-[#64748b] max-w-sm mx-auto">
-            Click "Onboard Client" above to create your first client and assign prepaid wallets.
+            Add your first client to get started.
           </p>
           <button
             onClick={() => setShowOnboardModal(true)}
             className="meta-btn-buy text-xs"
           >
-            + Onboard First Client
+            Add client
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
           {/* Left Column: Client List */}
           <div className="rounded-none bg-white border border-[#d9e0e8] p-2.5 space-y-2">
-            <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-[#94a3b8] font-mono">
-              Active Clients ({clients.length})
-            </div>
-
-            <div className="space-y-1.5">
+            <h2 className="px-2 pt-1 text-sm font-semibold text-slate-700">Clients ({clients.length})</h2>
+            <ul className="divide-y divide-slate-100">
               {clients.map((client) => {
                 const isSelected = selectedClient?.id === client.id;
                 return (
-                  <div
-                    key={client.id}
-                    onClick={() => setSelectedClient(client)}
-                    className={`p-2.5 rounded-none border transition-colors cursor-pointer text-xs ${
-                      isSelected
-                        ? 'bg-[#f1f4f7] border-[#0a1317]'
-                        : 'bg-white border-[#d9e0e8] hover:border-[#cbd5e1]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1 min-w-0 pr-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] font-mono text-[#0064e0] font-bold">{client.clientReference}</span>
-                          <span className={`text-[9px] px-1 py-0.2 rounded font-semibold ${
-                            client.status === 'ACTIVE'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : client.status === 'SUSPENDED'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}>
-                            {client.status}
-                          </span>
-                        </div>
-                        <h4 className="text-xs font-bold text-[#0a1317] truncate">{client.name}</h4>
-                        <p className="text-[11px] text-[#64748b] truncate">{client.companyName || client.email || 'No company/email'}</p>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditClient(client);
-                          }}
-                          className="p-1 hover:bg-[#e2e8f0] rounded text-[#64748b] hover:text-[#0064e0] transition-colors"
-                          title="Edit client"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDeleteClient(client);
-                          }}
-                          className="p-1 hover:bg-rose-50 rounded text-[#64748b] hover:text-rose-600 transition-colors"
-                          title="Delete client"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-2 pt-2 border-t border-[#eef1f4] flex items-center justify-between text-[11px]">
-                      <span className="text-[#94a3b8]">Wallet Available:</span>
-                      <span className="font-mono font-bold text-emerald-700">{formatINR(client.walletBalanceMinor)}</span>
-                    </div>
-                  </div>
+                  <li key={client.id}>
+                    <button type="button" aria-pressed={isSelected} onClick={() => setSelectedClient(client)}
+                      className={`w-full rounded px-3 py-2 text-left ${isSelected ? 'bg-blue-50 text-[#0058c4]' : 'hover:bg-slate-50'}`}>
+                      <span className="block truncate text-sm font-semibold">{client.name}</span>
+                      <span className="block truncate text-xs text-slate-600">{client.companyName || client.clientReference}</span>
+                    </button>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </div>
 
           {/* Right Column: Selected Client Deep Dive */}
@@ -526,7 +451,7 @@ export const ClientsPage: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-[11px] text-[#64748b] mt-0.5">
-                    {selectedClient.email || 'No email'} • {selectedClient.phone || 'No phone'}
+                    {[selectedClient.email, selectedClient.phone].filter(Boolean).join(' · ')}
                   </p>
                 </div>
 
@@ -549,48 +474,36 @@ export const ClientsPage: React.FC = () => {
                     <Trash2 className="w-3 h-3 text-rose-600" />
                     <span>Delete</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowLeftoverModal(true)}
-                    className="meta-btn-secondary text-xs flex items-center gap-1"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Sweep Leftovers</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openAllocation}
-                    disabled={Number(selectedClient.walletBalanceMinor) <= 0}
-                    className="meta-btn-buy text-xs"
-                    title={Number(selectedClient.walletBalanceMinor) <= 0 ? 'Record a client payment before allocating funds' : 'Create a tracked job and allocate its budget'}
-                  >
-                    + Allocate to Ad Account
-                  </button>
                 </div>
               </div>
 
-              <div className="border border-[#d9e0e8] bg-white px-3 py-2.5">
-                <div className="flex items-center justify-between gap-3 mb-2">
-                  <span className="text-xs font-bold text-[#0a1317]">Setup progress</span>
-                  <span className="text-[11px] text-[#64748b]">
-                    {Number(selectedClient.walletBalanceMinor) > 0 ? 'Wallet ready. Allocate the campaign budget next.' : 'Next: record the client payment.'}
-                  </span>
+              {canManagePortal && (
+                <nav aria-label="Client details" className="flex gap-5 border-b border-[#d9e0e8] px-1">
+                  <button type="button" aria-pressed={showPortal} onClick={() => setView('portal')}
+                    className={`border-b-2 px-2 py-2 text-sm font-semibold ${showPortal ? 'border-[#0064e0] text-[#0064e0]' : 'border-transparent text-slate-600'}`}>
+                    Client portal
+                  </button>
+                  <button type="button" aria-pressed={!showPortal} onClick={() => setView('funding')}
+                    className={`border-b-2 px-2 py-2 text-sm font-semibold ${!showPortal ? 'border-[#0064e0] text-[#0064e0]' : 'border-transparent text-slate-600'}`}>
+                    Payments &amp; budgets
+                  </button>
+                </nav>
+              )}
+
+              {showPortal ? (
+                <ClientPortalSettings key={selectedClient.id} clientId={selectedClient.id} clientEmail={selectedClient.email ?? ''} />
+              ) : <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => { setFormError(''); setShowPaymentModal(true); }} className="meta-btn-buy flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5" /> Record payment
+                  </button>
+                  <button type="button" onClick={openAllocation} disabled={Number(selectedClient.walletBalanceMinor) <= 0} className="meta-btn-secondary">
+                    Allocate budget
+                  </button>
+                  <button type="button" onClick={() => setShowLeftoverModal(true)} className="meta-btn-secondary">
+                    Sweep leftovers
+                  </button>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                  {[
-                    ['1', 'Client added', true, 'Stores the client identity and creates an empty INR wallet.'],
-                    ['2', 'Payment recorded', Number(selectedClient.totalPaidMinor) > 0, 'Adds the advertising portion of a verified client receipt to the wallet.', 'Client payment record karne par wallet balance increase hota hai.'],
-                    ['3', 'Job created', (selectedClient.jobsCount || 0) > 0, 'A job groups allocations under a campaign or billing reference.', 'Allocations ko group karne ke liye campaign job banti hai.'],
-                    ['4', 'Accounts funded', (selectedClient.allocationsCount || 0) > 0, 'Creates traceable fund lots for each selected active ad account.', 'Ad accounts me traceable lots ke through balance transfer hota hai.']
-                  ].map(([number, label, done, help, hinglish]) => (
-                    <div key={String(number)} className={`flex items-center gap-2 px-2.5 py-2 border ${done ? 'border-emerald-200 bg-emerald-50' : 'border-[#d9e0e8] bg-[#f8fafc]'}`}>
-                      {done ? <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" /> : <Circle className="w-4 h-4 text-[#94a3b8] shrink-0" />}
-                      <span className="text-[11px] font-semibold text-[#0a1317]">{number}. {label}</span>
-                      <InfoTooltip title={String(label)} text={String(help)} hinglishHelp={String(hinglish)} side="top" />
-                    </div>
-                  ))}
-                </div>
-              </div>
 
               {/* Financial Breakdown Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -833,6 +746,7 @@ export const ClientsPage: React.FC = () => {
                   </div>
                 )}
               </div>
+              </>}
             </div>
           )}
         </div>
@@ -1234,7 +1148,8 @@ export const ClientsPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setShowPaymentModal(false)}
+                disabled={isSubmitting}
+                onClick={() => { setFormError(''); setShowPaymentModal(false); }}
                 className="text-[#94a3b8] hover:text-[#0a1317] text-xs font-bold"
               >
                 ✕
@@ -1286,10 +1201,13 @@ export const ClientsPage: React.FC = () => {
               </div>
             </div>
 
+            {formError && <p role="alert" className="rounded border border-rose-200 bg-rose-50 p-2 text-xs text-rose-800">{formError}</p>}
+
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#d9e0e8]">
               <button
                 type="button"
-                onClick={() => setShowPaymentModal(false)}
+                disabled={isSubmitting}
+                onClick={() => { setFormError(''); setShowPaymentModal(false); }}
                 className="meta-btn-ghost"
               >
                 Cancel

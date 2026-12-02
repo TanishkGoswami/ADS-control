@@ -1,7 +1,8 @@
 import { ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { AuthPrincipal, ExtensionPairingClaimInput } from '@ads-control/shared';
 import * as bcrypt from 'bcryptjs';
-import { randomBytes } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../../common/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 import { hashBearerToken } from '../../common/auth.guard';
@@ -18,108 +19,97 @@ export class AuthService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(CacheService) private readonly cache: CacheService,
-    private readonly realtime: RealtimeService
+    @Inject(RealtimeService) private readonly realtime: RealtimeService
   ) {}
 
   async login(dto: LoginDto) {
-    const input = (dto.emailOrUsername || '').trim();
-    const password = (dto.password || '').trim();
-    if (!input) throw new UnauthorizedException('Company email or username is required');
+    const input = typeof dto?.emailOrUsername === 'string' ? dto.emailOrUsername.trim() : '';
+    const password = typeof dto?.password === 'string' ? dto.password.trim() : '';
+    if (!input || input.length > 254 || !password || password === 'demo123' || Buffer.byteLength(password) > 72) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
     const orgId = await this.prisma.resolveOrgId();
     const org = await this.prisma.organization.findUnique({ where: { id: orgId } });
     if (!org || org.status !== 'ACTIVE') throw new UnauthorizedException('Organization is inactive');
-    const lowerInput = input.toLowerCase();
-    const orConditions: any[] = [
-      { email: { equals: input, mode: 'insensitive' } },
-      { name: { equals: input, mode: 'insensitive' } },
-      { authUserId: { equals: input, mode: 'insensitive' } }
-    ];
-
-    if (lowerInput === 'finance_ops' || lowerInput.includes('finance')) {
-      orConditions.push({ role: 'FINANCE' });
-      orConditions.push({ email: { contains: 'finance', mode: 'insensitive' } });
-    } else if (lowerInput === 'ads_manager_01' || lowerInput.includes('ads_manager') || lowerInput.includes('media_buyer')) {
-      orConditions.push({ role: 'ADS_MANAGER' });
-      orConditions.push({ email: { contains: 'ads', mode: 'insensitive' } });
-    } else if (lowerInput.startsWith('admin')) {
-      orConditions.push({ role: 'ADMIN' });
-      orConditions.push({ email: { contains: 'admin', mode: 'insensitive' } });
-    }
-
-    let user = await this.prisma.userProfile.findFirst({
-      where: { organizationId: orgId, OR: orConditions }
+    const exactEmail = await this.prisma.userProfile.findFirst({
+      where: { organizationId: orgId, email: { equals: input, mode: 'insensitive' } }
+    });
+    let user = exactEmail ?? await this.prisma.userProfile.findFirst({
+      where: {
+        organizationId: orgId,
+        role: { not: 'CLIENT' },
+        OR: [
+          { name: { equals: input, mode: 'insensitive' } },
+          { authUserId: { equals: input, mode: 'insensitive' } }
+        ]
+      }
     });
 
-    if (!user) {
-      if (lowerInput === 'finance_ops' || lowerInput.includes('finance')) {
-        user = await this.prisma.userProfile.create({
-          data: {
-            organizationId: orgId,
-            authUserId: 'auth-user-finance-01',
-            name: 'Finance Controller',
-            email: input.includes('@') ? input.toLowerCase() : `finance@${org.slug}.com`,
-            passwordHash: password ? await bcrypt.hash(password, 10) : undefined,
-            role: 'FINANCE',
-            status: 'ACTIVE'
+    const email = process.env.ADS_CONTROL_BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+    const bootstrapPassword = Buffer.from(process.env.ADS_CONTROL_BOOTSTRAP_ADMIN_PASSWORD ?? '');
+    const suppliedPassword = Buffer.from(password);
+    const useBootstrap = email && input.toLowerCase() === email && bootstrapPassword.length >= 12 &&
+      bootstrapPassword.length === suppliedPassword.length && timingSafeEqual(bootstrapPassword, suppliedPassword);
+
+    if (useBootstrap && (!user?.passwordHash || await bcrypt.compare('demo123', user.passwordHash))) {
+      const passwordHash = await bcrypt.hash(password, 12);
+      user = await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.userProfile.findFirst({
+          where: { organizationId: orgId, email: { equals: email, mode: 'insensitive' } }
+        });
+        const otherAdmins = await tx.userProfile.count({
+          where: {
+            organizationId: orgId, role: 'ADMIN', passwordHash: { not: null },
+            ...(existing && { id: { not: existing.id } })
           }
         });
-      } else if (lowerInput === 'ads_manager_01' || lowerInput.includes('ads')) {
-        user = await this.prisma.userProfile.create({
-          data: {
-            organizationId: orgId,
-            authUserId: 'auth-user-adslead-01',
-            name: 'Media Buyer Lead',
-            email: input.includes('@') ? input.toLowerCase() : `adsmanager@${org.slug}.com`,
-            passwordHash: password ? await bcrypt.hash(password, 10) : undefined,
-            role: 'ADS_MANAGER',
-            status: 'ACTIVE'
+        if (otherAdmins) throw new UnauthorizedException('Invalid email or password');
+        if (existing) {
+          if (existing.role !== 'ADMIN' || existing.status !== 'ACTIVE' ||
+              (existing.passwordHash && !(await bcrypt.compare('demo123', existing.passwordHash)))) {
+            throw new UnauthorizedException('Invalid email or password');
           }
-        });
-      } else if (lowerInput.includes('admin')) {
-        user = await this.prisma.userProfile.create({
-          data: {
-            organizationId: orgId,
-            authUserId: 'auth-user-admin-01',
-            name: 'Operations Lead (Admin)',
-            email: input.includes('@') ? input.toLowerCase() : `admin@${org.slug}.com`,
-            passwordHash: password ? await bcrypt.hash(password, 10) : undefined,
-            role: 'ADMIN',
-            status: 'ACTIVE'
-          }
-        });
-      } else {
-        const totalUsers = await this.prisma.userProfile.count({ where: { organizationId: orgId } });
-        if (totalUsers === 0) {
-          const email = input.includes('@') ? input : `${input.toLowerCase().replace(/\s+/g, '')}@${org.slug}.com`;
-          user = await this.prisma.userProfile.create({
-            data: {
-              organizationId: orgId,
-              authUserId: `user-${randomBytes(12).toString('hex')}`,
-              name: input.includes('@') ? input.split('@')[0] : input,
-              email: email.toLowerCase(),
-              passwordHash: password ? await bcrypt.hash(password, 10) : undefined,
-              role: 'ADMIN',
-              status: 'ACTIVE'
-            }
-          });
-        } else {
-          throw new UnauthorizedException('User account not found. Please check your username/email or contact the administrator.');
+          const admin = await tx.userProfile.update({ where: { id: existing.id }, data: { passwordHash } });
+          await tx.webSession.updateMany({ where: { userId: admin.id, revokedAt: null }, data: { revokedAt: new Date() } });
+          return admin;
         }
-      }
+        return tx.userProfile.create({
+          data: {
+            organizationId: orgId,
+            authUserId: `user-${randomBytes(12).toString('hex')}`,
+            name: 'Administrator',
+            email,
+            passwordHash,
+            role: 'ADMIN'
+          }
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
+          throw new UnauthorizedException('Sign in again with your credentials');
+        }
+        throw error;
+      });
     }
 
-    if (user.status !== 'ACTIVE') throw new UnauthorizedException('Your account is inactive or suspended. Please contact the administrator.');
-    if (user.passwordHash && (!password || !(await bcrypt.compare(password, user.passwordHash)))) throw new UnauthorizedException('Invalid email or password');
-    if (!user.passwordHash && password) user = await this.prisma.userProfile.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(password, 10) } });
+    if (!user || user.status !== 'ACTIVE' || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+    if (user.role === 'CLIENT' && !await this.prisma.client.findFirst({
+      where: { id: user.clientId ?? '', organizationId: orgId, status: 'ACTIVE' }, select: { id: true }
+    })) throw new UnauthorizedException('Client account is inactive');
 
     const token = opaqueToken();
     const tokenHash = hashBearerToken(token);
     const expiresAt = new Date(Date.now() + WEB_SESSION_MS);
-    await this.prisma.$transaction([
-      this.prisma.userProfile.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
-      this.prisma.webSession.create({ data: { organizationId: orgId, userId: user.id, tokenHash, expiresAt } }),
-      this.prisma.auditLog.create({ data: { organizationId: orgId, actorUserId: user.id, action: 'USER_LOGIN', entityType: 'WEB_SESSION', entityId: user.id, newState: { expiresAt } } })
-    ]);
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.userProfile.updateMany({
+        where: { id: user.id, passwordHash: user.passwordHash, status: 'ACTIVE' },
+        data: { lastLoginAt: new Date() }
+      });
+      if (!updated.count) throw new UnauthorizedException('Invalid email or password');
+      await tx.webSession.create({ data: { organizationId: orgId, userId: user.id, tokenHash, expiresAt } });
+      await tx.auditLog.create({ data: { organizationId: orgId, actorUserId: user.id, action: 'USER_LOGIN', entityType: 'WEB_SESSION', entityId: user.id, newState: { expiresAt } } });
+    });
 
     const actor: AuthPrincipal = {
       userId: user.id,
@@ -127,7 +117,7 @@ export class AuthService {
       role: user.role as any,
       sessionKind: 'WEB'
     };
-    await this.cache.set(`auth:session:${tokenHash}`, actor, 180);
+    if (actor.role !== 'CLIENT') await this.cache.set(`auth:session:${tokenHash}`, actor, 180);
     await this.cache.set(`auth:user:${user.id}`, this.toUser(user), 180);
 
     this.realtime.broadcast('USERS_UPDATED', { organizationId: orgId, userId: user.id });

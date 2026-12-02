@@ -1,10 +1,11 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, SetMetadata } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { CreateUserDto, AssignAccountsDto } from './dto/create-user.dto';
 
 @ApiTags('User & Team Management')
 @Controller('api/v1/users')
+@SetMetadata('auth:admin-only', true)
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
