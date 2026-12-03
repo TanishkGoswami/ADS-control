@@ -1,5 +1,7 @@
-import { Controller, Get, Post, Delete, Param, Query } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Post, Delete, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import type { AuthPrincipal } from '@ads-control/shared';
+import { CurrentActor } from '../../common/current-actor.decorator';
 import { MetaService } from './meta.service';
 
 @ApiTags('Meta Assets')
@@ -7,33 +9,29 @@ import { MetaService } from './meta.service';
 export class MetaController {
   constructor(private readonly metaService: MetaService) {}
 
+  private connectionOwner(actor: AuthPrincipal) {
+    if (actor.sessionKind !== 'WEB' || !['ADMIN', 'ADS_MANAGER'].includes(actor.role)) {
+      throw new ForbiddenException('Admin or Ads Manager access required');
+    }
+    return actor.role === 'ADS_MANAGER' ? actor.userId : undefined;
+  }
+
   @Get('connections')
   @ApiOperation({ summary: 'Get Meta connections hierarchy' })
-  async getConnections(
-    @Query('organizationId') organizationId: string,
-    @Query('userId') userId?: string
-  ) {
-    const orgId = organizationId || 'org-1';
-    return this.metaService.getConnections(orgId, userId);
+  async getConnections(@CurrentActor() actor: AuthPrincipal) {
+    return this.metaService.getConnections(actor.organizationId, this.connectionOwner(actor));
   }
 
   @Post('connections/:id/disconnect')
   @ApiOperation({ summary: 'Disconnect Meta connection and remove user account bindings' })
-  async disconnectConnection(
-    @Param('id') id: string,
-    @Query('organizationId') organizationId?: string,
-    @Query('userId') userId?: string
-  ) {
-    return this.metaService.disconnectConnection(id, organizationId, userId);
+  async disconnectConnection(@Param('id') id: string, @CurrentActor() actor: AuthPrincipal) {
+    return this.metaService.disconnectConnection(id, actor.organizationId, this.connectionOwner(actor));
   }
 
   @Delete('connections/:id')
   @ApiOperation({ summary: 'Permanently remove Meta connection record' })
-  async deleteConnection(
-    @Param('id') id: string,
-    @Query('organizationId') organizationId?: string
-  ) {
-    return this.metaService.deleteConnection(id, organizationId);
+  async deleteConnection(@Param('id') id: string, @CurrentActor() actor: AuthPrincipal) {
+    return this.metaService.deleteConnection(id, actor.organizationId, this.connectionOwner(actor));
   }
 
   @Get('accounts')
@@ -80,8 +78,10 @@ export class MetaController {
   @ApiOperation({ summary: 'Get Facebook Login for Business OAuth URL' })
   getOAuthUrl(
     @Query('redirectUri') redirectUri: string,
+    @CurrentActor() actor: AuthPrincipal,
     @Query('state') state?: string
   ) {
+    this.connectionOwner(actor);
     return this.metaService.getOAuthUrl(redirectUri || 'http://localhost:3000/auth/meta/callback', state);
   }
 
@@ -90,10 +90,10 @@ export class MetaController {
   async exchangeOAuthCode(
     @Query('code') code: string,
     @Query('redirectUri') redirectUri: string,
-    @Query('organizationId') organizationId?: string,
-    @Query('userId') userId?: string
+    @CurrentActor() actor: AuthPrincipal
   ) {
-    return this.metaService.exchangeOAuthCode(code, redirectUri || 'http://localhost:3000/auth/meta/callback', organizationId, userId);
+    this.connectionOwner(actor);
+    return this.metaService.exchangeOAuthCode(code, redirectUri || 'http://localhost:3000/auth/meta/callback', actor.organizationId, actor.userId);
   }
 
   @Post('webhooks')

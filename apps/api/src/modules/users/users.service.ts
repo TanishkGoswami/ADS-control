@@ -293,7 +293,7 @@ export class UsersService {
             adAccount: true
           }
         },
-        metaConnections: true
+        metaConnections: { omit: { tokenSecretReference: true } }
       }
     });
 

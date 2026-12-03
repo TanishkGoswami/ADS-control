@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -23,7 +23,7 @@ export class MetaService {
 
   async getConnections(organizationId?: string, userId?: string) {
     const orgId = await this.prisma.resolveOrgId(organizationId);
-    const cacheKey = `meta:connections:${orgId}:${userId || 'ALL'}`;
+    const cacheKey = `meta:connections:v2:${orgId}:${userId || 'ALL'}`;
 
     return this.cache.wrap(cacheKey, async () => {
       let whereClause: any = { organizationId: orgId };
@@ -36,6 +36,7 @@ export class MetaService {
 
       return this.prisma.metaConnection.findMany({
         where: whereClause,
+        omit: { tokenSecretReference: true },
         include: {
           businessPortfolios: {
             include: {
@@ -54,8 +55,8 @@ export class MetaService {
   async disconnectConnection(connectionId: string, organizationId?: string, requestingUserId?: string) {
     const orgId = await this.prisma.resolveOrgId(organizationId);
 
-    const conn = await this.prisma.metaConnection.findUnique({
-      where: { id: connectionId },
+    const conn = await this.prisma.metaConnection.findFirst({
+      where: { id: connectionId, organizationId: orgId, ...(requestingUserId && { userId: requestingUserId }) },
       include: {
         businessPortfolios: {
           include: {
@@ -152,9 +153,14 @@ export class MetaService {
     };
   }
 
-  async deleteConnection(connectionId: string, organizationId?: string) {
+  async deleteConnection(connectionId: string, organizationId?: string, requestingUserId?: string) {
     const orgId = await this.prisma.resolveOrgId(organizationId);
-    await this.disconnectConnection(connectionId, orgId);
+    const connection = await this.prisma.metaConnection.findFirst({
+      where: { id: connectionId, organizationId: orgId, ...(requestingUserId && { userId: requestingUserId }) },
+      select: { id: true }
+    });
+    if (!connection) throw new NotFoundException('Meta connection not found');
+    await this.disconnectConnection(connectionId, orgId, requestingUserId);
     await this.prisma.metaConnection.delete({
       where: { id: connectionId }
     });
@@ -557,7 +563,7 @@ export class MetaService {
    */
   getOAuthUrl(redirectUri: string, state?: string): { url: string } {
     const appId = process.env.META_APP_ID || '2122322675160174';
-    const scope = 'ads_read,ads_management,business_management,public_profile';
+    const scope = 'ads_read,business_management,public_profile';
     const stateParam = state ? `&state=${encodeURIComponent(state)}` : '';
     const url = `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${encodeURIComponent(
       redirectUri
@@ -622,7 +628,7 @@ export class MetaService {
     let fbUserName = 'Facebook User';
     let fbUserId = `fb-${Date.now()}`;
     try {
-      const meRes = await fetch(`${this.baseUrl}/me?fields=id,name,email&access_token=${longLivedToken}`);
+      const meRes = await fetch(`${this.baseUrl}/me?fields=id,name&access_token=${longLivedToken}`);
       const meJson = await meRes.json();
       if (meJson?.name) fbUserName = meJson.name;
       if (meJson?.id) fbUserId = meJson.id;
@@ -685,7 +691,6 @@ export class MetaService {
     }
 
     // 5. Trigger live sync in non-blocking background task (instant response to user)
-    process.env.META_ACCESS_TOKEN = longLivedToken;
     const targetConnId = connection.id;
 
     // Invalidate initial cache immediately
