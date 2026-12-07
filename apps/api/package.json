@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "nest build",
-    "dev": "nest start --watch",
+    "dev": "pnpm --filter @ads-control/database run db:generate && nest start --watch",
     "start": "node dist/main.js",
     "test": "node --import tsx --test test/ledger.spec.ts"
   },

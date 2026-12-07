@@ -1,10 +1,16 @@
 import type { DetectorRules, DialogState, DomSignals, ReadableDocument, ReadableElement } from './types.ts';
 import { normalizeMetaAccountId } from './url.ts';
 
+function visible(element: ReadableElement): boolean {
+  return element.checkVisibility?.({ visibilityProperty: true }) !== false;
+}
+
 function first(root: ReadableDocument | ReadableElement, selectors: readonly string[]): ReadableElement | null {
   for (const selector of selectors) {
-    const found = root.querySelector(selector);
-    if (found) return found;
+    const found = root.querySelectorAll
+      ? Array.from(root.querySelectorAll(selector)).find(visible)
+      : root.querySelector(selector);
+    if (found && visible(found)) return found;
   }
   return null;
 }
@@ -15,29 +21,13 @@ function cleanText(element: ReadableElement | null, maxLength: number): string |
 }
 
 function findModalDialog(doc: ReadableDocument): ReadableElement | null {
-  const explicitSignal = doc.querySelector('[data-ads-control-signal="payment-dialog"]');
+  const explicitSignal = first(doc, ['[data-ads-control-signal="payment-dialog"]']);
   if (explicitSignal) return explicitSignal;
 
-  // 1. Try explicit modal / dialog elements
-  const candidates = Array.from(doc.querySelectorAll?.('[role="dialog"], [aria-modal="true"], div[class*="dialog" i], div[class*="modal" i]') ?? []);
-  for (const el of candidates) {
-    const text = el.textContent?.toLowerCase() || '';
-    if (text.includes('complete payment') || text.includes('add funds') || text.includes('payment request expires') || text.includes('upi') || text.includes('scan qr')) {
-      return el;
-    }
-  }
-  if (candidates.length > 0) return candidates[0];
-
-  // 2. Fallback to elements containing payment headings
-  const allDivs = Array.from(doc.querySelectorAll?.('div, section, main') ?? []);
-  for (const el of allDivs) {
-    const text = el.textContent?.toLowerCase() || '';
-    if (text.includes('complete payment') && (text.includes('expires') || text.includes('upi') || text.includes('phonepe') || text.includes('paytm'))) {
-      return el;
-    }
-  }
-
-  return doc.querySelector?.('body') ?? null;
+  const paymentText = /\b(?:complete payment|add funds|payment (?:request|successful|failed|complete)|upi|scan (?:the )?qr|funds added|transaction (?:complete|failed)|qr code expired)\b/i;
+  const selectors = '[role="dialog"], [aria-modal="true"], dialog[open], div[class*="PaymentDialog"]';
+  const candidates = Array.from(doc.querySelectorAll?.(selectors) ?? []).filter(visible);
+  return candidates.reverse().find((element) => paymentText.test(element.textContent ?? '')) ?? null;
 }
 
 function extractModalAccount(root: ReadableElement): { id?: string; name?: string } {
@@ -60,7 +50,7 @@ function extractModalAccount(root: ReadableElement): { id?: string; name?: strin
   }
   for (const element of elements) {
     const text = element.textContent?.replace(/\s+/g, ' ').trim() || '';
-    const match = /(?:account\s*(?:id|#)?\s*[:\s]*)?(\d{8,32})/i.exec(text);
+    const match = /\b(?:ad\s+)?account\s*(?:id|#)?\s*[:\s]+(\d{8,32})\b/i.exec(text);
     if (match && match[1]) {
       const id = normalizeMetaAccountId(match[1]);
       if (id) return { id, name: 'Meta Ad Account' };
@@ -76,8 +66,9 @@ export function parseInrAmount(text?: string): { amountText: string; amountMinor
   if (!cleaned) return undefined;
 
   // 1. Explicit currency prefix or suffix: ₹ 60,182.36, INR 60,182.36, Rs. 60,182.36, 60,182.36 INR
-  const explicitMatch = /(?:₹|INR|Rs\.?|\u20B9)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.\d{1,2})?|[0-9]+(?:\.\d{1,2})?)/i.exec(cleaned)
-    || /([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.\d{1,2})?|[0-9]+(?:\.\d{1,2})?)\s*(?:INR|₹|\u20B9)/i.exec(cleaned);
+  const number = '(\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?)';
+  const explicitMatch = new RegExp('(?:₹|\\bINR|\\bRs\\.?)\\s*' + number + '(?![\\d.,])', 'i').exec(cleaned)
+    || new RegExp('(?:^|[^\\w.,-])' + number + '\\s*(?:INR\\b|₹)', 'i').exec(cleaned);
 
   if (explicitMatch) {
     const rawNum = explicitMatch[1].replace(/,/g, '');

@@ -28,3 +28,13 @@ test('queue pauses without dropping events when device session is rejected', asy
   const result=await queue.drain(async()=>{throw Object.assign(new Error('revoked'),{status:401});});
   assert.equal(result.paused,true); assert.equal((await queue.list()).length,2);
 });
+
+test('a drain preserves events enqueued while a delivery is in flight', async () => {
+  const queue = new DurableEventQueue(memoryStore(), () => 4000, () => 0);
+  const first = { id: 'first', sessionId: 's1', idempotencyKey: 'i1', payload: {} };
+  const second = { id: 'second', sessionId: 's2', idempotencyKey: 'i2', payload: {} };
+  await queue.enqueue(first);
+  const result = await queue.drain(async () => { await queue.enqueue(second); });
+  assert.equal(result.sent, 1);
+  assert.deepEqual((await queue.list()).map((item) => item.id), ['second']);
+});

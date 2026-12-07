@@ -22,6 +22,7 @@ export interface ReadableElement {
   parentElement?: ReadableElement | null;
   getAttribute(name: string): string | null;
   matches(selector: string): boolean;
+  checkVisibility?(options?: { visibilityProperty?: boolean }): boolean;
   querySelector(selector: string): ReadableElement | null;
   querySelectorAll?(selector: string): Iterable<ReadableElement>;
 }

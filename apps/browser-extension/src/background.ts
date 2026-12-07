@@ -1,5 +1,7 @@
 import { ApiError, ExtensionApi, type DeviceSession, type FundingAccount, type FundingSource } from './api.ts';
 import { isApprovedBillingUrl, normalizeMetaAccountId } from './detector/url.ts';
+import { isDetectionEvidence } from './detector/evaluate.ts';
+import type { DetectionEvidence } from './detector/types.ts';
 import { DurableEventQueue, type QueueEnvelope } from './queue.ts';
 
 const API_BASE = 'http://127.0.0.1:4000/api/v1';
@@ -20,12 +22,13 @@ async function claim(code: string, deviceName: string) {
     body: JSON.stringify({ code: code.trim(), deviceName: deviceName.trim(), extensionVersion: chrome.runtime.getManifest().version })
   }, false);
   await chrome.storage.local.set({ deviceSession: session });
-  await heartbeat();
-  await injectExistingMetaTabs();
-  return { paired: true, deviceId: session.deviceId };
+  void injectExistingMetaTabs().catch(() => undefined);
+  return { paired: true, deviceId: session.deviceId, expiresAt: session.expiresAt };
 }
 
 async function heartbeat() {
+  const session = await getSession();
+  if (!session) throw new ApiError(401, 'Pair this browser first.');
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3500);
   try {
@@ -34,31 +37,29 @@ async function heartbeat() {
       body: JSON.stringify({ extensionVersion: chrome.runtime.getManifest().version }),
       signal: controller.signal
     });
-    const session = await getSession();
-    if (session) await chrome.storage.local.set({ deviceSession: { ...session, expiresAt: result.expiresAt }, lastHeartbeatAt: result.lastSeenAt });
-    await drain();
+    if ((await getSession())?.token === session.token) {
+      await chrome.storage.local.set({ deviceSession: { ...session, expiresAt: result.expiresAt }, lastHeartbeatAt: result.lastSeenAt });
+      void drain().catch(() => undefined);
+    }
     return result;
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
-async function pairingStatus(quick = false) {
+async function pairingStatus() {
   const session = await getSession();
   if (!session) return { paired: false, status: 'NOT_PAIRED' };
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
     await chrome.storage.local.remove(['deviceSession', 'lastHeartbeatAt']);
     return { paired: false, status: 'EXPIRED', error: 'Device session expired. Pair this browser again.' };
   }
-  if (quick) {
-    return { paired: true, status: 'CONNECTED', online: true, deviceId: session.deviceId, expiresAt: session.expiresAt };
-  }
   try {
     const result = await heartbeat();
     return { paired: true, status: 'CONNECTED', online: true, deviceId: session.deviceId, expiresAt: result.expiresAt };
   } catch (error: any) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      await chrome.storage.local.remove(['deviceSession', 'lastHeartbeatAt']);
+      if ((await getSession())?.token === session.token) await chrome.storage.local.remove(['deviceSession', 'lastHeartbeatAt']);
       return { paired: false, status: 'EXPIRED', error: 'Device session expired or was revoked. Pair again.' };
     }
     return { paired: true, status: 'OFFLINE', online: false, deviceId: session.deviceId, expiresAt: session.expiresAt, error: 'ADS Control API is temporarily unreachable.' };
@@ -67,12 +68,20 @@ async function pairingStatus(quick = false) {
 
 async function disconnect() {
   const session = await getSession();
-  if (session) await api.request(`/auth/extension/devices/${session.deviceId}`, { method: 'DELETE' }).catch(() => undefined);
-  await chrome.storage.local.clear();
+  if (session) {
+    try {
+      await api.request(`/auth/extension/devices/${session.deviceId}`, { method: 'DELETE' });
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
+    }
+  }
+  await chrome.storage.local.remove(['deviceSession', 'lastHeartbeatAt']);
+  await chrome.storage.session.clear();
+  await queue.clear();
   return { paired: false, status: 'DISCONNECTED' };
 }
 
-async function context(evidence: any) {
+async function context(evidence: DetectionEvidence) {
   const session = await getSession();
   if (!session) return { paired: false };
   try {
@@ -81,17 +90,12 @@ async function context(evidence: any) {
     const rawMetaId = evidence?.visibleAccountId || evidence?.urlAccountId;
     const normMetaId = normalizeMetaAccountId(rawMetaId) || '';
 
-    let matches = accounts.filter((a) => {
+    const matches = accounts.filter((a) => {
       const aNorm = normalizeMetaAccountId(a.metaAdAccountId) || '';
-      return (normMetaId && aNorm === normMetaId) || a.metaAdAccountId === rawMetaId;
+      return Boolean(normMetaId && aNorm === normMetaId);
     });
 
-    if (matches.length === 0 && evidence?.visibleAccountName) {
-      const vName = evidence.visibleAccountName.trim().toLowerCase();
-      matches = accounts.filter((a) => a.name.trim().toLowerCase() === vName || (a.internalAlias && a.internalAlias.trim().toLowerCase() === vName));
-    }
-
-    const exactAccountId = matches.length > 0 ? matches[0].id : undefined;
+    const exactAccountId = matches.length === 1 && !evidence.blocked ? matches[0].id : undefined;
     const [lots, requests] = exactAccountId
       ? await Promise.all([
           api.request<FundingSource[]>(`/meta-funding/eligibility?accountId=${encodeURIComponent(exactAccountId)}`),
@@ -99,20 +103,22 @@ async function context(evidence: any) {
         ])
       : [[], []];
 
+    const eligibleLots = new Map(lots.map((lot) => [lot.id, lot]));
     return {
       paired: true,
-      accounts: matches.length > 0 ? matches : accounts,
+      accounts: exactAccountId ? matches : [],
       lots,
       requests: requests.filter((request) =>
         ['APPROVED', 'READY'].includes(request.status)
         && (!request.targetAdAccountId || request.targetAdAccountId === exactAccountId)
-        && (!request.fundLot?.locationAdAccountId || request.fundLot.locationAdAccountId === exactAccountId)
+        && request.fundLotId && eligibleLots.has(request.fundLotId)
+        && BigInt(eligibleLots.get(request.fundLotId)?.availableAmountMinor ?? '0') >= BigInt(request.amountMinor ?? '0')
       ),
       exactAccountId
     };
   } catch (error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      await chrome.storage.local.remove('deviceSession');
+    if (error instanceof ApiError && error.status === 401) {
+      if ((await getSession())?.token === session.token) await chrome.storage.local.remove('deviceSession');
       return { paired: false, error: error.message };
     }
     return { paired: true, error: error instanceof Error ? error.message : 'Context fetch failed' };
@@ -121,8 +127,21 @@ async function context(evidence: any) {
 
 async function mapPayment(message: any) {
   const e = message.evidence;
-  if (e.blocked) throw new Error('Account mismatch must be resolved before mapping');
-  const idempotencyKey = `map:${e.snapshotHash}:${message.selectedAdAccountId}:${message.sourceId}`;
+  if (e.blocked || (e.urlAccountId && e.visibleAccountId && e.urlAccountId !== e.visibleAccountId)) {
+    throw new Error('Account mismatch must be resolved before mapping');
+  }
+  if (e.dialogState !== 'qr-active' || !e.amountMinor || e.currencyCode !== 'INR' || !(e.visibleAccountId || e.urlAccountId)) {
+    throw new Error('An active payment dialog with an INR amount and account ID is required.');
+  }
+  if (!['FUNDING_REQUEST', 'FUND_LOT'].includes(message.sourceType) || typeof message.sourceId !== 'string') {
+    throw new Error('Select a valid funding source.');
+  }
+  const device = await getSession();
+  if (!device) throw new Error('Pair this browser first.');
+  if (typeof message.attemptId !== 'string' || !/^[0-9a-f-]{36}$/.test(message.attemptId)) {
+    throw new Error('Refresh the Meta tab before mapping funds.');
+  }
+  const idempotencyKey = `map:${message.attemptId}:${e.snapshotHash}:${message.selectedAdAccountId}:${message.sourceId}`;
   const body = {
     idempotencyKey,
     detectedMetaAccountId: e.urlAccountId,
@@ -136,26 +155,37 @@ async function mapPayment(message: any) {
     ...(message.sourceType === 'FUNDING_REQUEST' ? { fundingRequestId: message.sourceId } : { fundLotId: message.sourceId })
   };
   const session = await api.request<any>('/meta-funding/sessions/map', { method: 'POST', body: JSON.stringify(body) });
-  await chrome.storage.local.set({ [`activeSession:${message.tabId}`]: { id: session.id, evidenceHash: e.snapshotHash } });
+  await chrome.storage.session.set({ [`activeSession:${message.tabId}`]: {
+    id: session.id, expiresAt: session.expiresAt, deviceId: device.deviceId,
+    metaAccountId: e.visibleAccountId || e.urlAccountId
+  } });
   return session;
 }
 
 async function observe(message: any, tabId: number) {
   const key = `activeSession:${tabId}`;
-  const active = (await chrome.storage.local.get(key))[key] as { id: string } | undefined;
-  if (!active || !message.evidence.successVisible) return { accepted: true };
-  const id = `observe:${active.id}:${message.evidence.snapshotHash}`;
+  const active = (await chrome.storage.session.get(key))[key] as {
+    id: string; expiresAt: string; metaAccountId: string; deviceId: string;
+  } | undefined;
+  const evidence = message.evidence as DetectionEvidence;
+  const accountId = evidence.visibleAccountId || evidence.urlAccountId;
+  if (!active || !evidence.successVisible || evidence.blocked || accountId !== active.metaAccountId ||
+      Date.parse(active.expiresAt) <= Date.now() || (await getSession())?.deviceId !== active.deviceId) {
+    return { accepted: false };
+  }
+  const id = `observe:${active.id}`;
   await queue.enqueue({
     id,
     sessionId: active.id,
     idempotencyKey: id,
     payload: {
       observedAmountMinor: message.evidence.amountMinor,
-      visibleMetaAccountId: message.evidence.visibleAccountId,
+      visibleMetaAccountId: accountId,
       detectorVersion: message.evidence.detectorVersion
     }
   });
-  await drain();
+  await chrome.storage.session.remove(key);
+  void drain().catch(() => undefined);
   return { accepted: true, queued: true };
 }
 
@@ -166,7 +196,7 @@ async function sendEvent(item: QueueEnvelope) {
   });
 }
 async function drain() {
-  return queue.drain(sendEvent);
+  if (await getSession()) return queue.drain(sendEvent);
 }
 
 async function injectExistingMetaTabs() {
@@ -178,13 +208,18 @@ async function injectExistingMetaTabs() {
 
 async function ensureContentScript(tabId: number, url?: string) {
   if (!url || !approved(url)) return;
-  const alive = await chrome.tabs.sendMessage(tabId, { type: 'ADS_CONTROL_PING' }).then(() => true).catch(() => false);
+  const alive = await chrome.tabs.sendMessage(tabId, { type: 'ADS_CONTROL_PING' }, { frameId: 0 }).then(() => true).catch(() => false);
   if (!alive) await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] }).catch(() => undefined);
 }
 
+async function ensureAlarms() {
+  if (!(await chrome.alarms.get(HEARTBEAT_ALARM))) await chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 15 });
+  if (!(await chrome.alarms.get(RETRY_ALARM))) await chrome.alarms.create(RETRY_ALARM, { periodInMinutes: 1 });
+}
+void ensureAlarms().catch(() => undefined);
+chrome.tabs.onRemoved.addListener((tabId) => { void chrome.storage.session.remove(`activeSession:${tabId}`); });
+
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 15 });
-  chrome.alarms.create(RETRY_ALARM, { periodInMinutes: 1 });
   void drain();
   void injectExistingMetaTabs();
 });
@@ -205,30 +240,23 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 chrome.runtime.onMessage.addListener((m, s, reply) => {
   const tabId = s.tab?.id;
-  const senderUrl = s.url || s.tab?.url || '';
-  const isApproved = approved(senderUrl);
+  const isPopup = s.url === chrome.runtime.getURL('popup.html');
+  const isBillingTab = tabId !== undefined && s.frameId === 0 && approved(s.url || '');
   let op: Promise<unknown>;
 
-  if (m?.type === 'PAIR') op = claim(m.code, m.deviceName);
-  else if (m?.type === 'HEARTBEAT') op = heartbeat();
-  else if (m?.type === 'GET_CONTEXT') {
-    if (!isApproved && !m?.bypassUrlCheck) {
-      op = Promise.reject(new Error('Unauthorized origin for payment context'));
-    } else {
-      op = context(m.evidence);
-    }
-  } else if (m?.type === 'MAP_TOPUP' && tabId !== undefined) {
-    op = mapPayment({ ...m, tabId });
-  } else if (m?.type === 'META_TOPUP_DETECTION' && tabId !== undefined) {
-    op = observe(m, tabId);
-  } else if (m?.type === 'PAIRING_STATUS') {
-    op = pairingStatus(Boolean(m?.quick));
-  } else if (m?.type === 'DISCONNECT') {
+  if (isPopup && m?.type === 'PAIR' && typeof m.code === 'string' && typeof m.deviceName === 'string') {
+    op = claim(m.code, m.deviceName);
+  } else if (isPopup && m?.type === 'PAIRING_STATUS') {
+    op = pairingStatus();
+  } else if (isPopup && m?.type === 'DISCONNECT') {
     op = disconnect();
-  } else if (m?.type === 'SET_SETTINGS') {
-    op = chrome.storage.local.set(m.settings).then(() => ({ success: true }));
+  } else if (isBillingTab && isDetectionEvidence(m?.evidence) && m.evidence.pageUrl === (s.tab?.url || s.url)) {
+    if (m.type === 'GET_CONTEXT') op = context(m.evidence);
+    else if (m.type === 'MAP_TOPUP') op = mapPayment({ ...m, tabId });
+    else if (m.type === 'META_TOPUP_DETECTION') op = observe(m, tabId);
+    else op = Promise.reject(new Error('Unsupported message'));
   } else {
-    op = Promise.reject(new Error('Unsupported message'));
+    op = Promise.reject(new Error('Request is unavailable on this page'));
   }
 
   op.then(reply).catch((error) => reply({ error: error instanceof Error ? error.message : 'Request failed' }));

@@ -89,7 +89,7 @@ export function renderOverlay(
 ): void {
   container.replaceChildren();
 
-  const account = context.accounts?.find((item) => item.id === context.exactAccountId) || context.accounts?.[0];
+  const account = context.accounts?.find((item) => item.id === context.exactAccountId);
   const detectedName = evidence.visibleAccountName || account?.internalAlias || account?.name || 'Meta Ad Account';
   const detectedId = evidence.visibleAccountId || evidence.urlAccountId || account?.metaAdAccountId;
 
@@ -149,16 +149,21 @@ export function renderOverlay(
   );
   body.append(card);
 
-  if (!context.paired) {
+  if (evidence.dialogState !== 'qr-active') {
+    const state = { processing: 'Payment processing', success: 'Meta reported payment success', failure: 'Meta reported a payment failure', expired: 'Payment request expired', unknown: 'Waiting for an active payment dialog' };
+    body.append(message(state[evidence.dialogState], evidence.successVisible ? 'success' : 'info'));
+  } else if (context.error) {
+    body.append(message(context.error, 'error'));
+  } else if (!context.paired) {
     body.append(message('Browser is not paired with ADS Control. Click the extension icon to connect.', 'error'));
   } else if (evidence.blocked) {
     body.append(message('The account in the URL and payment dialog do not match. Fund mapping is blocked for safety.', 'error'));
-  } else if (!context.exactAccountId && (!context.accounts || context.accounts.length === 0)) {
+  } else if (!context.exactAccountId) {
     body.append(message(`${detectedName} (${shortId(detectedId)}) is not linked in ADS Control. Please sync Meta assets in dashboard.`, 'error'));
   } else if (!evidence.amountMinor || evidence.currencyCode !== 'INR') {
     body.append(message('Waiting for valid INR payment amount from Meta modal...', 'info'));
   } else {
-    const targetAccountId = context.exactAccountId || context.accounts?.[0]?.id;
+    const targetAccountId = context.exactAccountId;
     const source = document.createElement('select');
     source.className = 'ac-select';
     source.append(new Option('-- Select Approved Funding Source --', ''));
@@ -198,17 +203,19 @@ export function renderOverlay(
       map.disabled = true;
       feedback.replaceChildren(message('Mapping funds to top-up session...', 'info'));
       const [sourceType, sourceId] = source.value.split(':');
+      source.disabled = true;
       const result = await send({
         type: 'MAP_TOPUP',
         evidence,
         selectedAdAccountId: targetAccountId,
         sourceType,
         sourceId
-      });
+      }).catch((error) => ({ error: error instanceof Error ? error.message : 'Mapping failed.' }));
 
-      if (result?.error) {
+      if (!result?.id) {
+        source.disabled = false;
         map.disabled = false;
-        feedback.replaceChildren(message(result.error, 'error'));
+        feedback.replaceChildren(message(result?.error || "Mapping failed.", 'error'));
       } else {
         feedback.replaceChildren(message('Funds mapped successfully! Proceed to scan and pay in Meta.', 'success'));
       }

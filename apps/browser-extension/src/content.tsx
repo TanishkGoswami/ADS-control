@@ -10,6 +10,11 @@ let timer: number | undefined;
 let lastSnapshot = '';
 let lastUrl = location.href;
 let dismissedForCurrentPayment = false;
+let manualScan = false;
+let inspection = 0;
+let pendingSnapshot = '';
+let observedSnapshot = '';
+let paymentAttemptId = '';
 
 async function isAutoDetectEnabled(): Promise<boolean> {
   try {
@@ -25,6 +30,9 @@ function removeAssistant(): void {
   observer = undefined;
   document.getElementById(HOST_ID)?.remove();
   lastSnapshot = '';
+  observedSnapshot = '';
+  pendingSnapshot = '';
+  inspection += 1;
 }
 
 function overlayContainer(): HTMLElement {
@@ -46,46 +54,64 @@ function overlayContainer(): HTMLElement {
 }
 
 async function inspect(force = false): Promise<any> {
+  const pageUrl = location.href;
   if (!isApprovedBillingUrl(location.href)) {
     removeAssistant();
     return { visible: false, error: 'Current tab is not a Meta Ads Manager / Billing page.' };
   }
 
-  if (!force) {
-    const autoDetect = await isAutoDetectEnabled();
-    if (!autoDetect) return { visible: false, autoDetectDisabled: true };
-  }
+  if (force) manualScan = true;
+  if (!manualScan && !(await isAutoDetectEnabled())) return { visible: false, autoDetectDisabled: true };
+  if (location.href !== pageUrl) return { visible: false };
 
   const evidence = evaluateDetection(location.href, document);
   if (!evidence) {
-    if (!force) {
-      document.getElementById(HOST_ID)?.remove();
-      lastSnapshot = '';
-      dismissedForCurrentPayment = false;
-    }
+    document.getElementById(HOST_ID)?.remove();
+    lastSnapshot = '';
+    pendingSnapshot = '';
+    inspection += 1;
+    dismissedForCurrentPayment = false;
+    manualScan = false;
+    paymentAttemptId = '';
     return {
       visible: false,
       error: 'Payment QR screen not detected. Open Meta UPI / Add Funds modal and try again.'
     };
   }
 
-  if (dismissedForCurrentPayment && !force) return { visible: false, dismissed: true };
   if (!isDetectionEvidence(evidence)) return { visible: false, error: 'Invalid detection evidence' };
+  if (evidence.successVisible && observedSnapshot !== evidence.snapshotHash) {
+    observedSnapshot = evidence.snapshotHash;
+    void chrome.runtime.sendMessage({ type: 'META_TOPUP_DETECTION', evidence }).catch(() => {
+      if (observedSnapshot === evidence.snapshotHash) observedSnapshot = '';
+    });
+  }
+  if (dismissedForCurrentPayment && !force) return { visible: false, dismissed: true };
 
   const hostPresent = Boolean(document.getElementById(HOST_ID));
   if (!force && hostPresent && evidence.snapshotHash === lastSnapshot) {
     return { visible: true, cached: true };
   }
-  lastSnapshot = evidence.snapshotHash;
+  if (!force && pendingSnapshot === evidence.snapshotHash) return { visible: false };
+  if (lastSnapshot && lastSnapshot !== evidence.snapshotHash) {
+    document.getElementById(HOST_ID)?.remove();
+  }
+  const version = ++inspection;
+  pendingSnapshot = evidence.snapshotHash;
   dismissedForCurrentPayment = false;
 
-  const context = await chrome.runtime.sendMessage({ type: 'GET_CONTEXT', evidence }).catch(() => ({ paired: false }));
-  renderOverlay(overlayContainer(), evidence, context, (message) => chrome.runtime.sendMessage(message), () => {
+  const context = await chrome.runtime.sendMessage({ type: 'GET_CONTEXT', evidence }).catch(() => ({
+    paired: false, error: 'Extension connection interrupted. Refresh this tab and try again.'
+  }));
+  if (version !== inspection || location.href !== pageUrl) return { visible: false };
+
+  pendingSnapshot = '';
+  lastSnapshot = evidence.snapshotHash;
+  const attemptId = paymentAttemptId ||= crypto.randomUUID();
+  renderOverlay(overlayContainer(), evidence, context, (message) => chrome.runtime.sendMessage({ ...message, attemptId }), () => {
     dismissedForCurrentPayment = true;
     document.getElementById(HOST_ID)?.remove();
   });
-
-  void chrome.runtime.sendMessage({ type: 'META_TOPUP_DETECTION', evidence }).catch(() => undefined);
 
   return {
     visible: true,
@@ -100,13 +126,16 @@ async function inspect(force = false): Promise<any> {
 
 function scheduleInspect(): void {
   if (timer !== undefined) window.clearTimeout(timer);
-  timer = window.setTimeout(() => void inspect(false), 80);
+  timer = window.setTimeout(() => void inspect(false), OBSERVER_DEBOUNCE_MS);
 }
 
 function startForRoute(): void {
-  observer?.disconnect();
+  removeAssistant();
+  manualScan = false;
+  dismissedForCurrentPayment = false;
+  lastUrl = location.href;
+  paymentAttemptId = '';
   if (!isApprovedBillingUrl(location.href)) {
-    removeAssistant();
     return;
   }
   observer = new MutationObserver(scheduleInspect);
@@ -120,7 +149,9 @@ function startForRoute(): void {
 }
 
 const scriptVersion = chrome.runtime.getManifest().version;
-if (window.top === window) {
+const scope = globalThis as typeof globalThis & { adsControlCompanionLoaded?: boolean };
+if (window.top === window && !scope.adsControlCompanionLoaded) {
+  scope.adsControlCompanionLoaded = true;
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'ADS_CONTROL_PING') {
       sendResponse({ active: true, version: scriptVersion });
@@ -137,19 +168,24 @@ if (window.top === window) {
     return false;
   });
 
-  // Fast polling loop to catch instant modals even if mutations are swallowed
+  // Detect same-document Meta navigation that does not emit popstate.
   window.setInterval(() => {
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       startForRoute();
-    } else if (isApprovedBillingUrl(location.href)) {
-      void inspect(false);
     }
-  }, 350);
+  }, 500);
 
   window.addEventListener('popstate', startForRoute);
   chrome.storage.onChanged.addListener((changes) => {
-    if (changes.autoDetectQr) {
+    if (changes.autoDetectQr?.newValue === false) {
+      manualScan = false;
+      inspection += 1;
+      pendingSnapshot = '';
+      document.getElementById(HOST_ID)?.remove();
+    }
+    if (changes.autoDetectQr?.newValue === true || changes.deviceSession) {
+      lastSnapshot = '';
       void inspect(false);
     }
   });

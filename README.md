@@ -243,7 +243,7 @@ pnpm run build
 1. Open Google Chrome and navigate to `chrome://extensions/`.
 2. Toggle on **Developer mode** in the top right.
 3. Click **Load unpacked** and select `apps/browser-extension/dist`.
-4. Open the extension popup, enter your API URL, and pair using the device challenge token generated in the Web UI under `/meta-funding`.
+4. Start the local API on port 4000. In **Meta Funding → Devices**, generate a pairing code and enter it in the extension popup.
 
 ---
 

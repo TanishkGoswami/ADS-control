@@ -13,12 +13,15 @@ export class ExtensionApi {
     const session = authenticated ? await this.getSession() : undefined;
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...init,
+      signal: init.signal ?? AbortSignal.timeout(20_000),
       headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}), ...init.headers }
+    }).catch(() => {
+      throw new Error('Could not reach the ADS Control API. Check that the local API is running on port 4000.');
     });
     if (!response.ok) {
-      const body = await response.json().catch(() => ({})) as { message?: string };
-      throw new ApiError(response.status, body.message || `Ads Control API returned ${response.status}`);
+      const body = await response.json().catch(() => ({})) as { message?: string | string[] };
+      throw new ApiError(response.status, (Array.isArray(body.message) ? body.message.join("; ") : body.message) || `Ads Control API returned ${response.status}`);
     }
-    return response.json() as Promise<T>;
+    return response.status === 204 ? undefined as T : response.json() as Promise<T>;
   }
 }

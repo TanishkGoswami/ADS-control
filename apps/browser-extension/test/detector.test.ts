@@ -88,3 +88,16 @@ test('evidence validator accepts the sanitized payment method field', () => {
   assert.equal(result.paymentMethod, 'UPI');
   assert.equal(isDetectionEvidence(result), true);
 });
+
+test('unformatted INR amounts keep all digits and decimal places', async () => {
+  const { parseInrAmount } = await import('../src/detector/dom.ts');
+  assert.equal(parseInrAmount('₹125000.50')?.amountMinor, '12500050');
+  assert.equal(parseInrAmount('125000.50 INR')?.amountMinor, '12500050');
+  assert.equal(parseInrAmount('₹125000.507'), undefined);
+});
+
+test('unrelated billing body text cannot emit a payment success observation', () => {
+  const billingBody = { textContent: 'Recent transactions: payment successful', querySelector: () => null } as unknown as ReadableElement;
+  const page = { querySelector: (selector: string) => selector === 'body' ? billingBody : null };
+  assert.equal(evaluateDetection('https://business.facebook.com/billing?act=123456789012345', page), null);
+});

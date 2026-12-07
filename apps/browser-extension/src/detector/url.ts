@@ -3,7 +3,7 @@ const APPROVED_HOST_SUFFIXES = ['facebook.com', 'meta.com'];
 
 export function normalizeMetaAccountId(value?: string | null): string | undefined {
   if (!value) return undefined;
-  const digits = value.replace(/^act_/i, '').replace(/\D/g, '');
+  const digits = value.trim().replace(/^act_/i, '');
   return /^\d{5,32}$/.test(digits) ? digits : undefined;
 }
 
@@ -15,7 +15,7 @@ export function extractUrlAccountId(rawUrl: string): string | undefined {
       if (accountId) return accountId;
     }
     // Check path for act_123456789 or /123456789/
-    const pathMatch = /(?:act[_-]|account[_-])?(\d{8,32})/i.exec(url.pathname);
+    const pathMatch = /(?:^|\/)(?:act[_-]|account[_-])?(\d{8,32})(?=\/|$)/i.exec(url.pathname);
     if (pathMatch && pathMatch[1]) {
       const candidate = normalizeMetaAccountId(pathMatch[1]);
       if (candidate) return candidate;
