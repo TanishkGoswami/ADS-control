@@ -14,6 +14,7 @@ let manualScan = false;
 let inspection = 0;
 let pendingSnapshot = '';
 let observedSnapshot = '';
+let observedOtpSnapshot = '';
 let paymentAttemptId = '';
 
 async function isAutoDetectEnabled(): Promise<boolean> {
@@ -31,6 +32,7 @@ function removeAssistant(): void {
   document.getElementById(HOST_ID)?.remove();
   lastSnapshot = '';
   observedSnapshot = '';
+  observedOtpSnapshot = '';
   pendingSnapshot = '';
   inspection += 1;
 }
@@ -84,6 +86,18 @@ async function inspect(force = false): Promise<any> {
     observedSnapshot = evidence.snapshotHash;
     void chrome.runtime.sendMessage({ type: 'META_TOPUP_DETECTION', evidence }).catch(() => {
       if (observedSnapshot === evidence.snapshotHash) observedSnapshot = '';
+    });
+  } else if ((evidence.otpState === 'AWAITING_OTP' || evidence.otpState === 'FAILED') && observedOtpSnapshot !== `${evidence.otpState}:${evidence.snapshotHash}`) {
+    const key = `${evidence.otpState}:${evidence.snapshotHash}`;
+    observedOtpSnapshot = key;
+    void chrome.runtime.sendMessage({ type: 'META_TOPUP_OTP_STATE', evidence }).catch(() => {
+      if (observedOtpSnapshot === key) observedOtpSnapshot = '';
+    });
+  } else if ((evidence.dialogState === 'failure' || evidence.dialogState === 'expired') && observedOtpSnapshot !== `${evidence.dialogState}:${evidence.snapshotHash}`) {
+    const key = `${evidence.dialogState}:${evidence.snapshotHash}`;
+    observedOtpSnapshot = key;
+    void chrome.runtime.sendMessage({ type: 'META_TOPUP_TERMINAL', evidence }).catch(() => {
+      if (observedOtpSnapshot === key) observedOtpSnapshot = '';
     });
   }
   if (dismissedForCurrentPayment && !force) return { visible: false, dismissed: true };
@@ -177,6 +191,8 @@ if (window.top === window && !scope.adsControlCompanionLoaded) {
   }, 500);
 
   window.addEventListener('popstate', startForRoute);
+  document.addEventListener('input', scheduleInspect, true);
+  document.addEventListener('change', scheduleInspect, true);
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.autoDetectQr?.newValue === false) {
       manualScan = false;

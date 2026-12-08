@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AuthPrincipal } from '@ads-control/shared';
 import { FinancialReviewState, FundingRequestStatus, TopupOperationalState, TopupReservationStatus } from '@ads-control/shared';
@@ -6,19 +6,108 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { MetaService } from '../meta/meta.service';
 import { ReconciliationService } from '../reconciliation/reconciliation.service';
-import type { ActivityQueryDto, CreateFundingRequestDto, MapTopupDto, ObserveTopupDto, ReviewTopupDto } from './dto/meta-funding.dto';
+import type { ActivityQueryDto, CreateFundingRequestDto, MapTopupDto, ObserveOtpStateDto, ObserveTopupDto, ReviewTopupDto } from './dto/meta-funding.dto';
 
 type Tx = Prisma.TransactionClient;
 const ACTIVE_LOT_STATES = ['AVAILABLE', 'ALLOCATED'];
 const SESSION_TTL_MS = 30 * 60 * 1000;
+const EXPIRY_SWEEP_MS = 2 * 60 * 1000;
 
 @Injectable()
-export class MetaFundingService {
+export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(MetaFundingService.name);
+  private expiryTimer: NodeJS.Timeout | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly meta: MetaService,
     private readonly reconciliation: ReconciliationService
   ) {}
+
+  onModuleInit() {
+    this.expiryTimer = setInterval(() => {
+      void this.expireStaleSessions().catch((error) => {
+        this.logger.warn(`Stale top-up expiry sweep failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }, EXPIRY_SWEEP_MS);
+    this.expiryTimer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) {
+      clearInterval(this.expiryTimer);
+      this.expiryTimer = null;
+    }
+  }
+
+  /**
+   * Automatically expire stale MAPPED sessions whose 30-min TTL has elapsed
+   * and release their ACTIVE reservations back to their FundLots.
+   */
+  async expireStaleSessions(organizationId?: string): Promise<number> {
+    if (typeof this.prisma.metaTopupSession?.findMany !== 'function') return 0;
+    const now = new Date();
+    const stale = await this.prisma.metaTopupSession.findMany({
+      where: {
+        ...(organizationId ? { organizationId } : {}),
+        operationalState: TopupOperationalState.MAPPED,
+        financialReviewState: FinancialReviewState.UNVERIFIED,
+        expiresAt: { lte: now }
+      },
+      include: { reservation: true },
+      take: 100
+    });
+    if (!stale.length) return 0;
+
+    let expiredCount = 0;
+    for (const session of stale) {
+      try {
+        const closed = await this.prisma.$transaction(async (tx) => {
+          const updated = await tx.metaTopupSession.updateMany({
+            where: { id: session.id, operationalState: TopupOperationalState.MAPPED, expiresAt: { lte: now } },
+            data: { operationalState: TopupOperationalState.EXPIRED }
+          });
+          if (!updated.count) return false;
+          if (session.reservation?.status === TopupReservationStatus.ACTIVE) {
+            await tx.topupReservation.update({
+              where: { sessionId: session.id },
+              data: { status: TopupReservationStatus.EXPIRED, releasedAt: now }
+            });
+          }
+          const latest = await tx.metaTopupEvent.aggregate({ where: { sessionId: session.id }, _max: { sequence: true } });
+          await tx.metaTopupEvent.create({
+            data: {
+              organizationId: session.organizationId,
+              sessionId: session.id,
+              actorUserId: session.actorUserId,
+              extensionDeviceId: session.extensionDeviceId,
+              sequence: (latest._max.sequence ?? 0) + 1,
+              eventType: 'TOPUP_EXPIRED',
+              idempotencyKey: `expired:${session.id}`,
+              metadataJson: { reason: 'Session timed out after 30 minutes; reservation released automatically.' } as Prisma.InputJsonValue
+            }
+          });
+          await tx.auditLog.create({
+            data: {
+              organizationId: session.organizationId,
+              actorUserId: session.actorUserId,
+              action: 'TOPUP_EXPIRED',
+              entityType: 'META_TOPUP_SESSION',
+              entityId: session.id,
+              newState: { automatic: true, releasedAt: now.toISOString() } as Prisma.InputJsonValue
+            }
+          });
+          return true;
+        });
+        if (closed) expiredCount += 1;
+      } catch (error: any) {
+        if (error?.code !== 'P2002') {
+          this.logger.warn(`Could not auto-expire session ${session.id}: ${error?.message || String(error)}`);
+        }
+      }
+    }
+    return expiredCount;
+  }
 
   async listAccounts(actor: AuthPrincipal) {
     const accounts = await this.prisma.adAccount.findMany({
@@ -61,6 +150,8 @@ export class MetaFundingService {
 
   async listEligibility(actor: AuthPrincipal, accountId?: string) {
     if (accountId) await this.assertAccountAccess(this.prisma, actor, accountId);
+    await this.expireStaleSessions(actor.organizationId);
+    const now = new Date();
     const lots = await this.prisma.fundLot.findMany({
       where: {
         organizationId: actor.organizationId,
@@ -71,7 +162,7 @@ export class MetaFundingService {
       include: { locationAdAccount: { select: { id: true, name: true, metaAdAccountId: true } } },
       orderBy: { createdAt: 'desc' }
     });
-    const reservations = await this.prisma.topupReservation.groupBy({ by: ['fundLotId'], where: { organizationId: actor.organizationId, status: TopupReservationStatus.ACTIVE }, _sum: { amountMinor: true } });
+    const reservations = await this.prisma.topupReservation.groupBy({ by: ['fundLotId'], where: { organizationId: actor.organizationId, status: TopupReservationStatus.ACTIVE, expiresAt: { gt: now } }, _sum: { amountMinor: true } });
     const reserved = new Map(reservations.map((item) => [item.fundLotId, item._sum.amountMinor ?? 0n]));
     return lots.map((lot) => ({ ...this.wire(lot), availableAmountMinor: (lot.currentAmountMinor - (reserved.get(lot.id) ?? 0n)).toString() }));
   }
@@ -93,7 +184,7 @@ export class MetaFundingService {
       if (!request) throw new NotFoundException('Funding request not found');
       if (request.status !== FundingRequestStatus.DRAFT) throw new ConflictException('Only draft requests can be approved');
       this.assertEligibleLot(request.fundLot, request.currencyCode);
-      const aggregate = await tx.topupReservation.aggregate({ where: { fundLotId: request.fundLotId, status: TopupReservationStatus.ACTIVE }, _sum: { amountMinor: true } });
+      const aggregate = await tx.topupReservation.aggregate({ where: { fundLotId: request.fundLotId, status: TopupReservationStatus.ACTIVE, expiresAt: { gt: new Date() } }, _sum: { amountMinor: true } });
       if (request.fundLot.currentAmountMinor - (aggregate._sum.amountMinor ?? 0n) < request.amountMinor) throw new ConflictException('Insufficient available fund balance');
       const updated = await tx.fundingRequest.update({ where: { id }, data: { status: FundingRequestStatus.APPROVED, approvedByUserId: actor.userId, approvedAt: new Date() } });
       await this.audit(tx, actor, 'FUNDING_REQUEST_APPROVED', 'FUNDING_REQUEST', id, { referenceCode: request.referenceCode });
@@ -106,7 +197,7 @@ export class MetaFundingService {
       const request = await tx.fundingRequest.findFirst({ where: { id, organizationId: actor.organizationId } });
       if (!request) throw new NotFoundException('Funding request not found');
       if (![FundingRequestStatus.DRAFT, FundingRequestStatus.APPROVED, FundingRequestStatus.READY].includes(request.status as FundingRequestStatus)) throw new ConflictException('Funding request cannot be cancelled');
-      const active = await tx.topupReservation.count({ where: { fundingRequestId: id, status: TopupReservationStatus.ACTIVE } });
+      const active = await tx.topupReservation.count({ where: { fundingRequestId: id, status: TopupReservationStatus.ACTIVE, expiresAt: { gt: new Date() } } });
       if (active) throw new ConflictException('Funding request has an active reservation');
       const updated = await tx.fundingRequest.update({ where: { id }, data: { status: FundingRequestStatus.CANCELLED, cancelledAt: new Date() } });
       await this.audit(tx, actor, 'FUNDING_REQUEST_CANCELLED', 'FUNDING_REQUEST', id, { reason: this.clean(reason) });
@@ -147,7 +238,7 @@ export class MetaFundingService {
           if (lot.locationAdAccountId !== account.id) {
             throw new ConflictException('This funding source is allocated to another Ad Account');
           }
-          const aggregate = await tx.topupReservation.aggregate({ where: { fundLotId: lot.id, status: TopupReservationStatus.ACTIVE }, _sum: { amountMinor: true } });
+          const aggregate = await tx.topupReservation.aggregate({ where: { fundLotId: lot.id, status: TopupReservationStatus.ACTIVE, expiresAt: { gt: new Date() } }, _sum: { amountMinor: true } });
           if (lot.currentAmountMinor - (aggregate._sum.amountMinor ?? 0n) < amount) throw new ConflictException('Insufficient available fund balance');
           const session = await tx.metaTopupSession.create({ data: {
             organizationId: actor.organizationId, actorUserId: actor.userId, extensionDeviceId: actor.deviceId,
@@ -161,9 +252,10 @@ export class MetaFundingService {
             detectorVersion: input.detectorVersion, expiresAt: new Date(Date.now() + SESSION_TTL_MS)
           }});
           await tx.topupReservation.create({ data: { organizationId: actor.organizationId, sessionId: session.id, fundLotId: lot.id, fundingRequestId: request?.id, amountMinor: amount, currencyCode: 'INR', status: TopupReservationStatus.ACTIVE, expiresAt: session.expiresAt } });
-          await this.event(tx, actor, session.id, 'TOPUP_MAPPED', input.idempotencyKey, { accountId: this.metaId(account.metaAdAccountId), amountMinor: amount.toString(), confidence: session.confidence });
-          await this.audit(tx, actor, 'TOPUP_MAPPED', 'META_TOPUP_SESSION', session.id, { accountId: this.metaId(account.metaAdAccountId), amountMinor: amount.toString() });
-          return this.wire(session);
+          const paymentMeta = this.sanitizePaymentMeta(input);
+          await this.event(tx, actor, session.id, 'TOPUP_MAPPED', input.idempotencyKey, { accountId: this.metaId(account.metaAdAccountId), amountMinor: amount.toString(), confidence: session.confidence, ...paymentMeta });
+          await this.audit(tx, actor, 'TOPUP_MAPPED', 'META_TOPUP_SESSION', session.id, { accountId: this.metaId(account.metaAdAccountId), amountMinor: amount.toString(), ...paymentMeta });
+          return this.wire({ ...session, paymentMeta });
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 15000 });
       } catch (error: any) {
         if (error?.code === 'P2034' && attempt < 2) continue;
@@ -178,7 +270,42 @@ export class MetaFundingService {
     throw new ConflictException('Concurrent mapping conflict; retry the request');
   }
 
+  async observeOtp(actor: AuthPrincipal, sessionId: string, input: ObserveOtpStateDto) {
+    const paymentMeta = this.sanitizePaymentMeta(input);
+    return this.prisma.$transaction(async (tx) => {
+      const session = await tx.metaTopupSession.findFirst({ where: { id: sessionId, organizationId: actor.organizationId }, include: { reservation: true } });
+      if (!session) throw new NotFoundException('Top-up session not found');
+      const existing = await tx.metaTopupEvent.findUnique({ where: { organizationId_idempotencyKey: { organizationId: actor.organizationId, idempotencyKey: input.idempotencyKey } } });
+      if (existing) {
+        if (existing.sessionId !== session.id) throw new ConflictException('Idempotency key belongs to another top-up session');
+        return this.getSession(actor, sessionId, tx);
+      }
+      if (session.operationalState !== TopupOperationalState.MAPPED) {
+        return this.getSession(actor, sessionId, tx);
+      }
+      const failed = input.otpVerificationState === 'FAILED';
+      const eventType = failed ? 'OTP_VERIFICATION_FAILED' : 'OTP_CHALLENGE_OBSERVED';
+      if (failed) {
+        await tx.metaTopupSession.update({ where: { id: session.id }, data: { operationalState: TopupOperationalState.CANCELLED } });
+        if (session.reservation?.status === TopupReservationStatus.ACTIVE) {
+          await tx.topupReservation.update({
+            where: { sessionId: session.id },
+            data: { status: TopupReservationStatus.RELEASED, releasedAt: new Date() }
+          });
+        }
+      }
+      await this.event(tx, actor, session.id, eventType, input.idempotencyKey, {
+        ...paymentMeta,
+        ...(failed ? { reservationReleased: true } : {}),
+        ...(input.detectorVersion ? { detectorVersion: input.detectorVersion } : {})
+      });
+      await this.audit(tx, actor, eventType, 'META_TOPUP_SESSION', session.id, { ...paymentMeta, ...(failed ? { reservationReleased: true } : {}) });
+      return this.getSession(actor, sessionId, tx);
+    });
+  }
+
   async observeSuccess(actor: AuthPrincipal, sessionId: string, input: ObserveTopupDto) {
+    const paymentMeta = this.sanitizePaymentMeta(input);
     const result = await this.prisma.$transaction(async (tx) => {
       const session = await tx.metaTopupSession.findFirst({ where: { id: sessionId, organizationId: actor.organizationId }, include: { selectedAdAccount: true, reservation: true } });
       if (!session) throw new NotFoundException('Top-up session not found');
@@ -191,8 +318,8 @@ export class MetaFundingService {
       const mismatch = (input.observedAmountMinor && this.amount(input.observedAmountMinor) !== session.selectedAmountMinor) || (input.visibleMetaAccountId && this.metaId(input.visibleMetaAccountId) !== this.metaId(session.selectedAdAccount?.metaAdAccountId));
       const state = mismatch ? TopupOperationalState.REVIEW_REQUIRED : TopupOperationalState.UI_OBSERVED;
       const updated = await tx.metaTopupSession.update({ where: { id: session.id }, data: { operationalState: state, financialReviewState: FinancialReviewState.UNVERIFIED, uiObservedAt: new Date() } });
-      await this.event(tx, actor, session.id, 'UI_SUCCESS_OBSERVED', input.idempotencyKey, { amountMinor: input.observedAmountMinor, accountId: input.visibleMetaAccountId, mismatch: Boolean(mismatch), detectorVersion: input.detectorVersion });
-      await this.audit(tx, actor, 'TOPUP_UI_OBSERVED', 'META_TOPUP_SESSION', session.id, { mismatch: Boolean(mismatch) });
+      await this.event(tx, actor, session.id, 'UI_SUCCESS_OBSERVED', input.idempotencyKey, { amountMinor: input.observedAmountMinor, accountId: input.visibleMetaAccountId, mismatch: Boolean(mismatch), detectorVersion: input.detectorVersion, ...paymentMeta });
+      await this.audit(tx, actor, 'TOPUP_UI_OBSERVED', 'META_TOPUP_SESSION', session.id, { mismatch: Boolean(mismatch), ...paymentMeta });
       return { session: { ...session, ...updated }, duplicate: false };
     });
     if (!result.duplicate && result.session.selectedAdAccountId) {
@@ -227,6 +354,9 @@ export class MetaFundingService {
     return this.prisma.$transaction(async (tx) => {
       const session = await tx.metaTopupSession.findFirst({ where: { id: sessionId, organizationId: actor.organizationId }, include: { reservation: true } });
       if (!session) throw new NotFoundException('Top-up session not found');
+      if (session.actorUserId !== actor.userId && !['ADMIN', 'FINANCE'].includes(actor.role)) {
+        throw new ForbiddenException('Only the operator or finance/admin can cancel this session');
+      }
       if ([TopupOperationalState.CANCELLED, TopupOperationalState.EXPIRED].includes(session.operationalState as TopupOperationalState)) return this.wire(session);
       if (session.financialReviewState === FinancialReviewState.CONFIRMED) throw new ConflictException('Confirmed sessions cannot be closed');
       const state = expired ? TopupOperationalState.EXPIRED : TopupOperationalState.CANCELLED;
@@ -239,6 +369,7 @@ export class MetaFundingService {
   }
 
   async getActivity(actor: AuthPrincipal, query: ActivityQueryDto) {
+    await this.expireStaleSessions(actor.organizationId);
     const page = Math.max(Number(query.page || 1), 1);
     const take = Math.min(Math.max(Number(query.pageSize || 25), 1), 100);
     const skip = (page - 1) * take;
@@ -260,14 +391,32 @@ export class MetaFundingService {
         { id: { contains: query.search, mode: 'insensitive' } }
       ] } : {})
     };
-    const [items, total] = await this.prisma.$transaction([this.prisma.metaTopupSession.findMany({ where, include: { selectedAdAccount: true, reservation: true }, orderBy: { createdAt: 'desc' }, skip, take }), this.prisma.metaTopupSession.count({ where })]);
-    return { items: items.map((item) => this.wire(item)), total, page, pageSize: take };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.metaTopupSession.findMany({
+        where,
+        include: {
+          selectedAdAccount: true,
+          reservation: true,
+          events: { orderBy: { sequence: 'asc' }, select: { eventType: true, metadataJson: true, sequence: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take
+      }),
+      this.prisma.metaTopupSession.count({ where })
+    ]);
+    return {
+      items: items.map(({ events, ...item }) => this.wire({ ...item, paymentMeta: this.extractPaymentMeta(events) })),
+      total,
+      page,
+      pageSize: take
+    };
   }
 
   async getSession(actor: AuthPrincipal, id: string, db: Tx | PrismaService = this.prisma) {
     const session = await db.metaTopupSession.findFirst({ where: { id, organizationId: actor.organizationId }, include: { selectedAdAccount: true, reservation: true, events: { orderBy: { sequence: 'asc' } } } });
     if (!session) throw new NotFoundException('Top-up session not found');
-    return this.wire(session);
+    return this.wire({ ...session, paymentMeta: this.extractPaymentMeta(session.events) });
   }
 
   async revokeDevice(actor: AuthPrincipal, deviceId: string) {
@@ -319,6 +468,36 @@ export class MetaFundingService {
   private confidence(input: MapTopupDto, expected: string) { const canonical=this.metaId(expected); if ((input.detectedMetaAccountId && this.metaId(input.detectedMetaAccountId) !== canonical) || (input.visibleMetaAccountId && this.metaId(input.visibleMetaAccountId) !== canonical)) return 'BLOCKED'; return input.detectedMetaAccountId && input.visibleMetaAccountId ? 'HIGH' : input.detectedMetaAccountId || input.visibleMetaAccountId ? 'MEDIUM' : 'LOW'; }
   private metaId(value?: string | null) { return value?.replace(/^act_/i, '').replace(/\D/g, '') || ''; }
   private fingerprint(value: unknown) { return createHash('sha256').update(JSON.stringify(value, Object.keys(value as object).sort())).digest('hex'); }
+  private sanitizePaymentMeta(input: { paymentMethod?: string; cardLast4?: string; paymentInstrumentLabel?: string; otpVerificationState?: string }) {
+    const label = input.paymentInstrumentLabel?.trim().slice(0, 60);
+    if (label && /\d{6,}/.test(label.replace(/[\s-]/g, ''))) {
+      throw new BadRequestException('Payment instrument label must not contain card numbers or sensitive digits');
+    }
+    const cardLast4 = input.cardLast4 && /^\d{4}$/.test(input.cardLast4) ? input.cardLast4 : undefined;
+    return {
+      ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
+      ...(cardLast4 ? { cardLast4 } : {}),
+      ...(label ? { paymentInstrumentLabel: label } : {}),
+      ...(input.otpVerificationState ? { otpVerificationState: input.otpVerificationState } : {})
+    };
+  }
+  private extractPaymentMeta(events?: Array<{ metadataJson?: unknown }>) {
+    const meta: { paymentMethod: string | null; cardLast4: string | null; paymentInstrumentLabel: string | null; otpVerificationState: string | null } = {
+      paymentMethod: null,
+      cardLast4: null,
+      paymentInstrumentLabel: null,
+      otpVerificationState: null
+    };
+    for (const ev of events ?? []) {
+      const json = ev?.metadataJson && typeof ev.metadataJson === 'object' ? (ev.metadataJson as Record<string, unknown>) : null;
+      if (!json) continue;
+      if (typeof json.paymentMethod === 'string') meta.paymentMethod = json.paymentMethod;
+      if (typeof json.cardLast4 === 'string') meta.cardLast4 = json.cardLast4;
+      if (typeof json.paymentInstrumentLabel === 'string') meta.paymentInstrumentLabel = json.paymentInstrumentLabel;
+      if (typeof json.otpVerificationState === 'string') meta.otpVerificationState = json.otpVerificationState;
+    }
+    return meta;
+  }
   private clean(value?: string) { return value?.trim().slice(0, 240) || undefined; }
   private wire<T>(value: T): T { return JSON.parse(JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item)); }
   private async event(tx: Tx, actor: AuthPrincipal, sessionId: string, eventType: string, idempotencyKey: string, metadata: Record<string, unknown>) {

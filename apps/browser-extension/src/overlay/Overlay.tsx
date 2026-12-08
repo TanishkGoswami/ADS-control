@@ -139,19 +139,36 @@ export function renderOverlay(
   const body = document.createElement('div');
   body.className = 'ac-body';
 
+  const stateLabels: Record<string, string> = {
+    'qr-active': 'UPI QR Active',
+    'payment-active': 'Payment Dialog Ready',
+    'awaiting-otp': 'Awaiting Bank 3DS / OTP',
+    processing: 'Payment Processing',
+    success: 'Payment Successful',
+    failure: 'Payment Failed',
+    expired: 'Session Expired',
+    unknown: 'Dialog Detected'
+  };
   const card = document.createElement('div');
   card.className = 'ac-card';
   card.append(
     row('Ad Account', detectedName, shortId(detectedId)),
     row('Payment Amount', evidence.amountText || 'Not detected'),
-    row('Payment Method', evidence.paymentMethod || (evidence.qrVisible ? 'UPI (Dynamic QR)' : 'Auto-detected')),
-    row('QR State', evidence.qrVisible ? 'UPI QR Active' : 'Dialog detected')
+    row('Payment Method', evidence.paymentMethod || (evidence.qrVisible ? 'UPI (Dynamic QR)' : 'Auto-detected'), evidence.paymentInstrumentLabel),
+    row('Payment State', stateLabels[evidence.dialogState] || (evidence.qrVisible ? 'UPI QR Active' : 'Dialog detected'))
   );
   body.append(card);
 
-  if (evidence.dialogState !== 'qr-active') {
-    const state = { processing: 'Payment processing', success: 'Meta reported payment success', failure: 'Meta reported a payment failure', expired: 'Payment request expired', unknown: 'Waiting for an active payment dialog' };
-    body.append(message(state[evidence.dialogState], evidence.successVisible ? 'success' : 'info'));
+  if (evidence.dialogState !== 'qr-active' && evidence.dialogState !== 'payment-active') {
+    const state: Record<typeof evidence.dialogState, string> = {
+      'awaiting-otp': 'Waiting for bank 3DS / OTP verification. Keep this tab open until Meta confirms payment.',
+      processing: 'Payment processing',
+      success: 'Meta reported payment success',
+      failure: 'Meta reported a payment failure. Reserved funds have been released — you can retry immediately.',
+      expired: 'Payment request expired. Reserved funds have been released automatically.',
+      unknown: 'Waiting for an active payment dialog'
+    };
+    body.append(message(state[evidence.dialogState], evidence.successVisible ? 'success' : evidence.dialogState === 'failure' ? 'error' : 'info'));
   } else if (context.error) {
     body.append(message(context.error, 'error'));
   } else if (!context.paired) {
@@ -217,7 +234,10 @@ export function renderOverlay(
         map.disabled = false;
         feedback.replaceChildren(message(result?.error || "Mapping failed.", 'error'));
       } else {
-        feedback.replaceChildren(message('Funds mapped successfully! Proceed to scan and pay in Meta.', 'success'));
+        const nextStep = evidence.qrVisible
+          ? 'Funds mapped successfully! Proceed to scan and pay in Meta.'
+          : 'Funds mapped successfully! Proceed to pay and complete bank OTP in Meta.';
+        feedback.replaceChildren(message(nextStep, 'success'));
       }
     };
 

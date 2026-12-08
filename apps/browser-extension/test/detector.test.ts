@@ -101,3 +101,72 @@ test('unrelated billing body text cannot emit a payment success observation', ()
   const page = { querySelector: (selector: string) => selector === 'body' ? billingBody : null };
   assert.equal(evaluateDetection('https://business.facebook.com/billing?act=123456789012345', page), null);
 });
+
+test('card payment modal detects payment-active state, amount input, and masked card last-4 only', () => {
+  const amountInput = {
+    textContent: '',
+    value: '10000',
+    type: 'text',
+    getAttribute: (name: string) => ({ name: 'amount', inputmode: 'decimal' }[name] ?? null),
+    matches: () => false,
+    querySelector: () => null
+  } as unknown as ReadableElement;
+  const sensitiveCardInput = {
+    textContent: '',
+    value: '4111111111114242',
+    type: 'text',
+    getAttribute: (name: string) => ({ name: 'card_number', autocomplete: 'cc-number' }[name] ?? null),
+    matches: () => false,
+    querySelector: () => null
+  } as unknown as ReadableElement;
+  const dialog = {
+    textContent: 'Add funds AdVantage Ads (123456789012345) Credit or Debit Card Visa •••• 4242 Pay now',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel === 'input' ? [sensitiveCardInput, amountInput] : []
+  } as unknown as ReadableElement;
+  const page: ReadableDocument = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+  };
+
+  const result = evaluateDetection('https://business.facebook.com/billing_hub?act=123456789012345', page);
+  assert.ok(result);
+  assert.equal(result.dialogState, 'payment-active');
+  assert.equal(result.paymentMethod, 'Credit / Debit Card');
+  assert.equal(result.amountMinor, '1000000');
+  assert.equal(result.cardLast4, '4242');
+  assert.equal(result.paymentInstrumentLabel, 'Visa •••• 4242');
+  assert.equal(isDetectionEvidence(result), true);
+  assert.equal(JSON.stringify(result).includes('4111111111114242'), false);
+});
+
+test('3DS / OTP challenge modal sets awaiting-otp state without reading OTP inputs', () => {
+  const dialog = {
+    textContent: 'Verify your payment — Enter OTP sent by your bank for Visa •••• 4242 ₹10,000.00',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const page: ReadableDocument = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+  };
+
+  const result = evaluateDetection('https://business.facebook.com/billing_hub?act=123456789012345', page);
+  assert.ok(result);
+  assert.equal(result.dialogState, 'awaiting-otp');
+  assert.equal(result.otpState, 'AWAITING_OTP');
+  assert.equal(result.cardLast4, '4242');
+  assert.equal(isDetectionEvidence(result), true);
+});
+
+test('evidence validator rejects full card numbers or invalid cardLast4', () => {
+  const result = evaluateDetection('https://business.facebook.com/billing?act=123456789012345', documentFor(fixture('qr-active.html')));
+  assert.ok(result);
+  assert.equal(isDetectionEvidence({ ...result, cardLast4: '4111111111114242' }), false);
+  assert.equal(isDetectionEvidence({ ...result, paymentInstrumentLabel: 'Visa 4111 1111 1111 4242' }), false);
+  assert.equal(isDetectionEvidence({ ...result, cardLast4: '4242', paymentInstrumentLabel: 'Visa •••• 4242' }), true);
+});
