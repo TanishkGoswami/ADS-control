@@ -12,12 +12,24 @@ function observationHarness(overrides: { mismatch?: boolean; refreshFails?: bool
   const session: any = {
     id: 'session-a', organizationId: actor.organizationId, actorUserId: actor.userId,
     selectedAdAccountId: 'account-a', selectedAmountMinor: 10000n, operationalState: 'MAPPED',
-    financialReviewState: 'UNVERIFIED', selectedAdAccount: { metaAdAccountId: '123456789' }, reservation
+    financialReviewState: 'UNVERIFIED', expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+    selectedAdAccount: { metaAdAccountId: '123456789' }, reservation, events
   };
   const tx: any = {
     metaTopupSession: {
       findFirst: async ({ where }: any) => where.id === session.id && where.organizationId === session.organizationId ? session : null,
-      update: async ({ data }: any) => Object.assign(session, data)
+      findMany: async ({ where }: any) => (
+        session.operationalState === where.operationalState
+        && (!where.expiresAt?.lte || session.expiresAt <= where.expiresAt.lte)
+      ) ? [session] : [],
+      update: async ({ data }: any) => Object.assign(session, data),
+      updateMany: async ({ where, data }: any) => {
+        if (where.id === session.id && session.operationalState === where.operationalState) {
+          Object.assign(session, data);
+          return { count: 1 };
+        }
+        return { count: 0 };
+      }
     },
     metaTopupEvent: {
       findUnique: async ({ where }: any) => events.find((event) => event.idempotencyKey === where.organizationId_idempotencyKey.idempotencyKey) || null,
@@ -69,6 +81,30 @@ describe('Meta Funding service', () => {
     await expired.service.closeSession(actor, expired.session.id, true);
     assert.equal(expired.session.operationalState, 'EXPIRED');
     assert.equal(expired.reservation.status, 'EXPIRED');
+  });
+
+  it('OTP failure immediately cancels the mapped session and releases the reservation', async () => {
+    const { service, session, reservation, events } = observationHarness();
+    await service.observeOtp(actor, session.id, {
+      idempotencyKey: 'otp-fail-0001',
+      otpVerificationState: 'FAILED',
+      paymentMethod: 'CARD',
+      cardLast4: '4242',
+      paymentInstrumentLabel: 'Visa •••• 4242'
+    });
+    assert.equal(session.operationalState, 'CANCELLED');
+    assert.equal(reservation.status, 'RELEASED');
+    assert.ok(events.some((event) => event.eventType === 'OTP_VERIFICATION_FAILED'));
+  });
+
+  it('expireStaleSessions automatically expires timed-out MAPPED sessions and releases reservations', async () => {
+    const { service, session, reservation, events } = observationHarness();
+    session.expiresAt = new Date(Date.now() - 60_000);
+    const count = await service.expireStaleSessions(actor.organizationId);
+    assert.equal(count, 1);
+    assert.equal(session.operationalState, 'EXPIRED');
+    assert.equal(reservation.status, 'EXPIRED');
+    assert.ok(events.some((event) => event.eventType === 'TOPUP_EXPIRED'));
   });
 
   it('contains no ledger dependency or ledger mutation call', () => {

@@ -16,7 +16,7 @@ export class ExtensionApi {
       signal: init.signal ?? AbortSignal.timeout(20_000),
       headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}), ...init.headers }
     }).catch(() => {
-      throw new Error('Could not reach the ADS Control API. Check that the local API is running on port 4000.');
+      throw new Error('Could not reach the ADS Control API. Check your internet connection and try again.');
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({})) as { message?: string | string[] };
