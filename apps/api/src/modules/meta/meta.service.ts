@@ -49,7 +49,7 @@ export class MetaService {
         },
         orderBy: { createdAt: 'desc' }
       });
-    }, 60);
+    }, 300);
   }
 
   async disconnectConnection(connectionId: string, organizationId?: string, requestingUserId?: string) {
@@ -68,6 +68,7 @@ export class MetaService {
 
     if (!conn) {
       await this.cache.delPattern('meta:*');
+      await this.cache.delPattern('meta-funding:*');
       await this.cache.delPattern('reports:*');
       return {
         success: true,
@@ -226,7 +227,7 @@ export class MetaService {
         },
         orderBy: { name: 'asc' }
       });
-    }, 60);
+    }, 300);
   }
 
   async getAdAccountDetails(id: string) {
@@ -246,7 +247,7 @@ export class MetaService {
           spendFacts: { orderBy: { spendDate: 'desc' }, take: 30 }
         }
       });
-    }, 60);
+    }, 300);
   }
 
   private extractEffectiveBalanceMinor(acc: any, fallback: bigint = 0n): bigint {
@@ -527,6 +528,7 @@ export class MetaService {
       );
 
       await this.cache.delPattern('meta:*');
+      await this.cache.delPattern('meta-funding:*');
       await this.cache.delPattern('reports:*');
 
       this.realtime.broadcast('META_ASSETS_UPDATED', {

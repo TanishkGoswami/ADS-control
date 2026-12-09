@@ -71,7 +71,7 @@ export class UsersService {
         })),
         metaConnections: u.metaConnections
       }));
-    }, 60);
+    }, 300);
   }
 
   /**

@@ -118,7 +118,7 @@ export class ClientsService {
       }
 
       return mappedClients;
-    }, 60);
+    }, 300);
   }
 
   async createClient(organizationId: string | undefined, input: CreateClientInput) {
@@ -145,6 +145,7 @@ export class ClientsService {
     });
 
     await this.cache.delPattern('clients:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
@@ -189,6 +190,7 @@ export class ClientsService {
     });
 
     await this.cache.delPattern('clients:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
@@ -227,6 +229,7 @@ export class ClientsService {
     }, { timeout: 15000 });
 
     await this.cache.delPattern('clients:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
@@ -304,6 +307,7 @@ export class ClientsService {
     }, { timeout: 15000 });
 
     await this.cache.delPattern('clients:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
