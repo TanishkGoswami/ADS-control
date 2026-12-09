@@ -15,9 +15,47 @@ let inspection = 0;
 let pendingSnapshot = '';
 let observedSnapshot = '';
 let observedOtpSnapshot = '';
+let stagedCardSnapshot = '';
 let paymentAttemptId = '';
+let routePollTimer: number | undefined;
+
+function isContextValid(): boolean {
+  try {
+    return Boolean(chrome?.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function teardownInvalidatedContext(): void {
+  removeAssistant();
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    timer = undefined;
+  }
+  if (routePollTimer !== undefined) {
+    window.clearInterval(routePollTimer);
+    routePollTimer = undefined;
+  }
+}
+
+async function safeSendMessage<T = any>(payload: Record<string, unknown>): Promise<T> {
+  if (!isContextValid()) {
+    teardownInvalidatedContext();
+    throw new Error('Extension updated — refresh this tab to reconnect.');
+  }
+  try {
+    return await chrome.runtime.sendMessage(payload);
+  } catch (error) {
+    if (error instanceof Error && /context invalidated/i.test(error.message)) {
+      teardownInvalidatedContext();
+    }
+    throw error;
+  }
+}
 
 async function isAutoDetectEnabled(): Promise<boolean> {
+  if (!isContextValid()) return false;
   try {
     const result = await chrome.storage.local.get('autoDetectQr');
     return result.autoDetectQr !== false;
@@ -33,6 +71,7 @@ function removeAssistant(): void {
   lastSnapshot = '';
   observedSnapshot = '';
   observedOtpSnapshot = '';
+  stagedCardSnapshot = '';
   pendingSnapshot = '';
   inspection += 1;
 }
@@ -56,6 +95,10 @@ function overlayContainer(): HTMLElement {
 }
 
 async function inspect(force = false): Promise<any> {
+  if (!isContextValid()) {
+    teardownInvalidatedContext();
+    return { visible: false, error: 'Extension updated — refresh this Meta tab.' };
+  }
   const pageUrl = location.href;
   if (!isApprovedBillingUrl(location.href)) {
     removeAssistant();
@@ -82,21 +125,30 @@ async function inspect(force = false): Promise<any> {
   }
 
   if (!isDetectionEvidence(evidence)) return { visible: false, error: 'Invalid detection evidence' };
+  const attemptId = paymentAttemptId ||= crypto.randomUUID();
+  if (evidence.dialogState === 'payment-active' && !evidence.blocked && evidence.amountMinor && evidence.currencyCode === 'INR' && (evidence.visibleAccountId || evidence.urlAccountId)) {
+    if (stagedCardSnapshot !== evidence.snapshotHash) {
+      stagedCardSnapshot = evidence.snapshotHash;
+      void safeSendMessage({ type: 'STAGE_CARD_DRAFT', evidence, attemptId }).catch(() => {
+        if (stagedCardSnapshot === evidence.snapshotHash) stagedCardSnapshot = '';
+      });
+    }
+  }
   if (evidence.successVisible && observedSnapshot !== evidence.snapshotHash) {
     observedSnapshot = evidence.snapshotHash;
-    void chrome.runtime.sendMessage({ type: 'META_TOPUP_DETECTION', evidence }).catch(() => {
+    void safeSendMessage({ type: 'META_TOPUP_DETECTION', evidence }).catch(() => {
       if (observedSnapshot === evidence.snapshotHash) observedSnapshot = '';
     });
   } else if ((evidence.otpState === 'AWAITING_OTP' || evidence.otpState === 'FAILED') && observedOtpSnapshot !== `${evidence.otpState}:${evidence.snapshotHash}`) {
     const key = `${evidence.otpState}:${evidence.snapshotHash}`;
     observedOtpSnapshot = key;
-    void chrome.runtime.sendMessage({ type: 'META_TOPUP_OTP_STATE', evidence }).catch(() => {
+    void safeSendMessage({ type: 'META_TOPUP_OTP_STATE', evidence }).catch(() => {
       if (observedOtpSnapshot === key) observedOtpSnapshot = '';
     });
   } else if ((evidence.dialogState === 'failure' || evidence.dialogState === 'expired') && observedOtpSnapshot !== `${evidence.dialogState}:${evidence.snapshotHash}`) {
     const key = `${evidence.dialogState}:${evidence.snapshotHash}`;
     observedOtpSnapshot = key;
-    void chrome.runtime.sendMessage({ type: 'META_TOPUP_TERMINAL', evidence }).catch(() => {
+    void safeSendMessage({ type: 'META_TOPUP_TERMINAL', evidence }).catch(() => {
       if (observedOtpSnapshot === key) observedOtpSnapshot = '';
     });
   }
@@ -114,15 +166,14 @@ async function inspect(force = false): Promise<any> {
   pendingSnapshot = evidence.snapshotHash;
   dismissedForCurrentPayment = false;
 
-  const context = await chrome.runtime.sendMessage({ type: 'GET_CONTEXT', evidence }).catch(() => ({
+  const context = await safeSendMessage({ type: 'GET_CONTEXT', evidence }).catch(() => ({
     paired: false, error: 'Extension connection interrupted. Refresh this tab and try again.'
   }));
-  if (version !== inspection || location.href !== pageUrl) return { visible: false };
+  if (version !== inspection || location.href !== pageUrl || !isContextValid()) return { visible: false };
 
   pendingSnapshot = '';
   lastSnapshot = evidence.snapshotHash;
-  const attemptId = paymentAttemptId ||= crypto.randomUUID();
-  renderOverlay(overlayContainer(), evidence, context, (message) => chrome.runtime.sendMessage({ ...message, attemptId }), () => {
+  renderOverlay(overlayContainer(), evidence, context, (message) => safeSendMessage({ ...message, attemptId }), () => {
     dismissedForCurrentPayment = true;
     document.getElementById(HOST_ID)?.remove();
   });
@@ -183,7 +234,11 @@ if (window.top === window && !scope.adsControlCompanionLoaded) {
   });
 
   // Detect same-document Meta navigation that does not emit popstate.
-  window.setInterval(() => {
+  routePollTimer = window.setInterval(() => {
+    if (!isContextValid()) {
+      teardownInvalidatedContext();
+      return;
+    }
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       startForRoute();

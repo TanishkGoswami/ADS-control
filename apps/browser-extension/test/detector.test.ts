@@ -170,3 +170,127 @@ test('evidence validator rejects full card numbers or invalid cardLast4', () => 
   assert.equal(isDetectionEvidence({ ...result, paymentInstrumentLabel: 'Visa 4111 1111 1111 4242' }), false);
   assert.equal(isDetectionEvidence({ ...result, cardLast4: '4242', paymentInstrumentLabel: 'Visa •••• 4242' }), true);
 });
+
+test('Add Funds Screen 1 stays quiet when UPI radio is selected (leaves Screen 2 UPI QR untouched)', () => {
+  const upiRow = { textContent: 'UPI (Paytm, PhonePe, Google Pay)', parentElement: null } as unknown as ReadableElement;
+  const checkedUpiRadio = {
+    textContent: '',
+    parentElement: upiRow,
+    getAttribute: (name: string) => name === 'aria-checked' ? 'true' : null,
+    matches: () => false,
+    querySelector: () => null
+  } as unknown as ReadableElement;
+  const dialog = {
+    textContent: 'Add funds Amount to add ₹500 Debit or credit card UPI Next',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel.includes('radio') ? [checkedUpiRadio] : []
+  } as unknown as ReadableElement;
+  const page: ReadableDocument = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+  };
+
+  assert.equal(evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', page), null);
+});
+
+test('Add Funds Screen 1 with Card radio selected reads unlabeled INR input even when UPI option is also listed', () => {
+  const amountWrapper = { textContent: 'Amount to add ₹', parentElement: null } as unknown as ReadableElement;
+  const unlabeledAmountInput = {
+    textContent: '',
+    value: '500',
+    type: 'text',
+    parentElement: amountWrapper,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null
+  } as unknown as ReadableElement;
+  const cardRow = { textContent: 'Debit or credit card · Visa •••• 4242', parentElement: null } as unknown as ReadableElement;
+  const checkedCardRadio = {
+    textContent: '',
+    parentElement: cardRow,
+    getAttribute: (name: string) => name === 'aria-checked' ? 'true' : null,
+    matches: () => false,
+    querySelector: () => null
+  } as unknown as ReadableElement;
+  const dialog = {
+    textContent: 'Add funds Ads wala (123456789012345) Amount to add ₹ Debit or credit card Visa •••• 4242 UPI Next',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel === 'input' ? [unlabeledAmountInput] : sel.includes('radio') ? [checkedCardRadio] : []
+  } as unknown as ReadableElement;
+  const page: ReadableDocument = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+  };
+
+  const result = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', page);
+  assert.ok(result);
+  assert.equal(result.dialogState, 'payment-active');
+  assert.equal(result.qrVisible, false);
+  assert.equal(result.paymentMethod, 'Credit / Debit Card');
+  assert.equal(result.amountMinor, '50000');
+  assert.equal(result.cardLast4, '4242');
+  assert.equal(isDetectionEvidence(result), true);
+});
+
+test('Card confirmation Done / Pending / Failed modals classify exact outcome states', () => {
+  const makePage = (text: string): ReadableDocument => {
+    const dialog = {
+      textContent: text,
+      getAttribute: () => null,
+      matches: () => false,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as ReadableElement;
+    return {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+    };
+  };
+
+  const done = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', makePage("You've added ₹500.00 to Ads wala (123456789012345) using Visa •••• 4242 Done"));
+  assert.ok(done);
+  assert.equal(done.dialogState, 'success');
+  assert.equal(done.successVisible, true);
+  assert.equal(done.otpState, 'VERIFIED');
+
+  const pending = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', makePage('Payment pending — processing your payment of ₹500.00 on Visa •••• 4242'));
+  assert.ok(pending);
+  assert.equal(pending.dialogState, 'awaiting-otp');
+  assert.equal(pending.otpState, 'AWAITING_OTP');
+
+  const failed = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', makePage('Payment unsuccessful — Card declined for Visa •••• 4242'));
+  assert.ok(failed);
+  assert.equal(failed.dialogState, 'failure');
+  assert.equal(failed.otpState, 'FAILED');
+});
+
+test('Live Meta "Review your payment" card confirmation modal is detected with exact amount and masked card', () => {
+  const dialog = {
+    textContent: 'Review your payment Add ₹ 299.00 using Visa ···· 5647 This card will be verified in the next step. Confirm',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const page: ReadableDocument = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+  };
+
+  const result = evaluateDetection(
+    'https://adsmanager.facebook.com/adsmanager/billing_hub/accounts/details/?asset_id=5606876549538086&payment_account_id=5606876549538086',
+    page
+  );
+  assert.ok(result);
+  assert.equal(result.dialogState, 'payment-active');
+  assert.equal(result.urlAccountId, '5606876549538086');
+  assert.equal(result.amountMinor, '29900');
+  assert.equal(result.paymentMethod, 'Credit / Debit Card');
+  assert.equal(result.cardLast4, '5647');
+  assert.equal(result.paymentInstrumentLabel, 'Visa •••• 5647');
+  assert.equal(isDetectionEvidence(result), true);
+});

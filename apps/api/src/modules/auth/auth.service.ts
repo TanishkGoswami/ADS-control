@@ -1,4 +1,4 @@
-import { ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { AuthPrincipal, ExtensionPairingClaimInput } from '@ads-control/shared';
 import * as bcrypt from 'bcryptjs';
 import { Prisma } from '@prisma/client';
@@ -25,6 +25,12 @@ export class AuthService {
   async login(dto: LoginDto) {
     const input = typeof dto?.emailOrUsername === 'string' ? dto.emailOrUsername.trim() : '';
     const password = typeof dto?.password === 'string' ? dto.password.trim() : '';
+    if (input && typeof this.cache?.consumeRateLimit === 'function') {
+      const rl = await this.cache.consumeRateLimit(`rl:login:${input.toLowerCase()}`, 20, 300);
+      if (!rl.allowed) {
+        throw new HttpException(`Too many login attempts. Try again in ${rl.retryAfterSeconds}s.`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
     if (!input || input.length > 254 || !password || password === 'demo123' || Buffer.byteLength(password) > 72) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -142,6 +148,12 @@ export class AuthService {
   }
 
   async claimPairing(input: ExtensionPairingClaimInput) {
+    if (typeof this.cache?.consumeRateLimit === 'function') {
+      const rl = await this.cache.consumeRateLimit(`rl:pairing-claim:${(input.deviceName || 'ext').slice(0, 32).toLowerCase()}`, 20, 300);
+      if (!rl.allowed) {
+        throw new HttpException(`Too many pairing attempts. Try again in ${rl.retryAfterSeconds}s.`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
     const now = new Date();
     const codeHash = hashBearerToken(input.code);
     return this.prisma.$transaction(async (tx) => {

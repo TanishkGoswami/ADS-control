@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -323,6 +323,13 @@ export class MetaService {
    */
   async syncMetaAssets(organizationId?: string, userId?: string, targetConnectionId?: string) {
     const orgId = await this.prisma.resolveOrgId(organizationId);
+    const lockKey = `lock:meta-sync:${orgId}:${targetConnectionId || userId || 'ALL'}`;
+    const lockToken = typeof this.cache?.acquireLock === 'function'
+      ? await this.cache.acquireLock(lockKey, 120_000)
+      : 'no-cache-lock';
+    if (!lockToken) {
+      throw new ConflictException('A Meta sync is already running for this scope. Please wait a moment and retry.');
+    }
     this.logger.log(`Starting live Meta Graph API asset synchronization (orgId: ${orgId}, user: ${userId || 'ALL'})...`);
 
     try {
@@ -551,10 +558,14 @@ export class MetaService {
       };
     } catch (err: any) {
       this.logger.error(`Live Meta Sync Error: ${err?.message || err}`);
-      if (err instanceof BadRequestException) {
+      if (err instanceof BadRequestException || err instanceof ConflictException) {
         throw err;
       }
       throw new BadRequestException(`Meta API Sync Failed: ${err?.message || err}`);
+    } finally {
+      if (lockToken && lockToken !== 'no-cache-lock' && typeof this.cache?.releaseLock === 'function') {
+        await this.cache.releaseLock(lockKey, lockToken).catch(() => {});
+      }
     }
   }
 

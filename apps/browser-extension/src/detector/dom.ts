@@ -24,7 +24,7 @@ function findModalDialog(doc: ReadableDocument): ReadableElement | null {
   const explicitSignal = first(doc, ['[data-ads-control-signal="payment-dialog"]']);
   if (explicitSignal) return explicitSignal;
 
-  const paymentText = /\b(?:complete payment|add funds|pay now|payment (?:request|successful|failed|complete)|upi|scan (?:the )?qr|funds added|transaction (?:complete|failed)|qr code expired|credit or debit card|debit or credit card|net ?banking|verify (?:your )?payment|one-time password|enter otp|3d secure|bank verification)\b/i;
+  const paymentText = /\b(?:review your payment|confirm (?:your )?payment|complete payment|add funds|pay now|this card will be verified|payment (?:request|successful|unsuccessful|failed|complete|pending|received|cancelled|canceled)|upi|scan (?:the )?qr|funds (?:added|have been added)|you(?:'ve| have) added|transaction (?:complete|failed)|qr code expired|credit or debit card|debit or credit card|net ?banking|verify (?:your )?payment|one-time password|enter otp|3d secure|bank verification|unable to process|card declined)\b|add\s*(?:₹|inr|rs\.?)\s*\d/i;
   const selectors = '[role="dialog"], [aria-modal="true"], dialog[open], div[class*="PaymentDialog"]';
   const candidates = Array.from(doc.querySelectorAll?.(selectors) ?? []).filter(visible);
   return candidates.reverse().find((element) => paymentText.test(element.textContent ?? '')) ?? null;
@@ -99,11 +99,11 @@ export function parseInrAmount(text?: string): { amountText: string; amountMinor
   return undefined;
 }
 
-const SENSITIVE_INPUT_PATTERN = /\b(?:card|cc[-_]?|pan|cvv|cvc|csc|expir|otp|pin|passcode|password|security.?code)\b/i;
+const SENSITIVE_INPUT_PATTERN = /\b(?:card|cc[-_]?|pan|cvv|cvc|csc|expir|otp|pin|passcode|password|security.?code|holder|month|year|postal|zip|gst|tax|phone|mobile|email|upi.?id|vpa)\b/i;
 
 function isSafeAmountInput(el: ReadableElement): boolean {
   const inputType = (el.type || el.getAttribute('type') || '').toLowerCase();
-  if (inputType === 'password' || inputType === 'hidden') return false;
+  if (['password', 'hidden', 'radio', 'checkbox', 'email', 'tel', 'search'].includes(inputType)) return false;
   const descriptors = [
     el.getAttribute('name'),
     el.getAttribute('id'),
@@ -112,7 +112,22 @@ function isSafeAmountInput(el: ReadableElement): boolean {
     el.getAttribute('autocomplete')
   ].filter(Boolean).join(' ');
   if (SENSITIVE_INPUT_PATTERN.test(descriptors)) return false;
-  return /\b(?:amount|fund|budget|inr|rupee|pay)\b/i.test(descriptors) || el.getAttribute('inputmode') === 'decimal';
+  if (/\b(?:amount|fund|budget|inr|rupee|pay)\b/i.test(descriptors) || el.getAttribute('inputmode') === 'decimal') {
+    return true;
+  }
+  // Meta's React Add Funds modal often uses an unlabeled text/number <input> beside a ₹ / INR / Amount label.
+  let ancestor = el.parentElement ?? null;
+  for (let depth = 0; depth < 3 && ancestor; depth += 1) {
+    const contextText = ancestor.textContent?.replace(/\s+/g, ' ').trim() || '';
+    if (contextText && contextText.length <= 160) {
+      if (SENSITIVE_INPUT_PATTERN.test(contextText)) return false;
+      if (contextText.includes('₹') || /\b(?:INR|amount|add funds|amount to add)\b/i.test(contextText)) {
+        return true;
+      }
+    }
+    ancestor = ancestor.parentElement ?? null;
+  }
+  return false;
 }
 
 function extractModalAmount(modal: ReadableElement): { amountText: string; amountMinor: string; currencyCode: 'INR' } | undefined {
@@ -127,7 +142,9 @@ function extractModalAmount(modal: ReadableElement): { amountText: string; amoun
   for (const input of inputs) {
     if (!visible(input) || !isSafeAmountInput(input)) continue;
     const rawVal = (typeof input.value === 'string' ? input.value : input.getAttribute('value') || '').trim();
-    if (!rawVal || rawVal.length > 20) continue;
+    if (!rawVal || rawVal.length > 16 || /[/-]/.test(rawVal)) continue;
+    const digitsOnly = rawVal.replace(/[^\d]/g, '');
+    if (!digitsOnly || digitsOnly.length > 9) continue;
     const parsed = parseInrAmount(rawVal.includes('₹') || /INR/i.test(rawVal) ? rawVal : `₹${rawVal}`);
     if (parsed) return { ...parsed, currencyCode: 'INR' };
   }
@@ -169,71 +186,131 @@ function extractCardInfo(dialog: ReadableElement): { cardLast4?: string; payment
   // Strictly reads ONLY masked card labels already rendered by Meta (never reads any <input> fields).
   const text = dialog.textContent?.replace(/\s+/g, ' ').trim() ?? '';
   if (!text) return {};
-  const networkMasked = /\b(Visa|Mastercard|MasterCard|RuPay|Amex|American Express|Maestro|Discover)\b[^0-9]{0,20}(?:[•·*xX-]{2,}\s*|ending(?:\s+in)?\s+)(\d{4})\b/i.exec(text);
+  const networkMasked = /\b(Visa|Mastercard|MasterCard|RuPay|Amex|American Express|Maestro|Discover)\b[^0-9]{0,20}(?:[•·⋅․∙*xX-]{2,}\s*|ending(?:\s+in)?\s+)(\d{4})\b/i.exec(text);
   if (networkMasked && networkMasked[2]) {
     const network = networkMasked[1].replace(/^mastercard$/i, 'Mastercard').replace(/^rupay$/i, 'RuPay').replace(/^visa$/i, 'Visa').replace(/^amex$/i, 'Amex');
     return { cardLast4: networkMasked[2], paymentInstrumentLabel: `${network} •••• ${networkMasked[2]}` };
   }
-  const genericMasked = /\b(?:credit|debit|card)\b[^0-9]{0,24}(?:[•·*xX-]{2,}\s*|ending(?:\s+in)?\s+)(\d{4})\b/i.exec(text)
-    || /(?:[•·*]{4}\s*)(\d{4})\b/.exec(text);
+  const genericMasked = /\b(?:credit|debit|card)\b[^0-9]{0,24}(?:[•·⋅․∙*xX-]{2,}\s*|ending(?:\s+in)?\s+)(\d{4})\b/i.exec(text)
+    || /(?:[•·⋅․∙*]{4}\s*)(\d{4})\b/.exec(text);
   if (genericMasked && genericMasked[1]) {
     return { cardLast4: genericMasked[1], paymentInstrumentLabel: `Card •••• ${genericMasked[1]}` };
   }
   return {};
 }
 
-function stateFor(dialog: ReadableElement, rules: DetectorRules, hasCardMask: boolean): DialogState {
+type SelectedMethodKind = 'UPI' | 'CARD' | 'NET_BANKING' | undefined;
+
+function detectSelectedMethodRadio(dialog: ReadableElement): { kind: SelectedMethodKind; label?: string } {
+  const checkedRadios = Array.from(
+    dialog.querySelectorAll?.('input[type="radio"]:checked, [role="radio"][aria-checked="true"], [aria-selected="true"]') ?? []
+  );
+  for (const radio of checkedRadios) {
+    let text = radio.getAttribute('aria-label') || '';
+    let node = radio.parentElement ?? null;
+    for (let depth = 0; depth < 3 && node; depth += 1) {
+      const candidate = node.textContent?.replace(/\s+/g, ' ').trim() || '';
+      if (candidate && candidate.length <= 160) {
+        text = candidate;
+        if (/upi|paytm|qr|card|visa|mastercard|rupay|amex|net ?banking|[•·*]{4}\s*\d{4}/i.test(candidate)) break;
+      }
+      node = node.parentElement ?? null;
+    }
+    const lower = text.toLowerCase();
+    if (!lower) continue;
+    if (/\b(?:net banking|netbanking)\b/.test(lower)) return { kind: 'NET_BANKING', label: 'Net Banking' };
+    if (/\b(?:debit or credit card|credit or debit card|credit card|debit card|visa|mastercard|rupay|amex|maestro|discover)\b/.test(lower) || /[•·*]{4}\s*\d{4}/.test(text)) {
+      const label = /\bcredit card\b/.test(lower) && !/\bdebit\b/.test(lower)
+        ? 'Credit Card'
+        : /\bdebit card\b/.test(lower) && !/\bcredit\b/.test(lower)
+          ? 'Debit Card'
+          : 'Credit / Debit Card';
+      return { kind: 'CARD', label };
+    }
+    if (/\b(?:upi|phonepe|google ?pay|gpay|paytm|bhim|qr)\b/.test(lower)) {
+      return { kind: 'UPI', label: text.slice(0, 40) };
+    }
+  }
+  return { kind: undefined };
+}
+
+function stateFor(dialog: ReadableElement, rules: DetectorRules, hasCardMask: boolean, selectedRadio: { kind: SelectedMethodKind }): DialogState {
   if (first(dialog, rules.selectors.success)) return 'success';
   if (first(dialog, rules.selectors.failure)) return 'failure';
   if (first(dialog, rules.selectors.expired)) return 'expired';
 
   const text = dialog.textContent?.replace(/\s+/g, ' ').toLowerCase() ?? '';
 
-  if (text.includes('payment successful') || text.includes('funds added') || text.includes('transaction complete') || text.includes('payment complete')) {
-    return 'success';
-  }
-  if (text.includes('payment failed') || text.includes('transaction failed') || text.includes('declined') || text.includes('authentication failed') || text.includes('otp failed')) {
-    return 'failure';
-  }
+  const hasSuccessText = text.includes('payment successful') || text.includes('funds added')
+    || text.includes('funds have been added') || text.includes('transaction complete')
+    || text.includes('payment complete') || text.includes("you've added") || text.includes('you have added')
+    || text.includes('payment received') || text.includes('thank you for your payment')
+    || text.includes('successfully added')
+    || (/\bdone\b/.test(text) && /\badded\b/.test(text) && (text.includes('funds') || text.includes('balance') || text.includes('₹') || /\binr\b/.test(text)));
+  if (hasSuccessText) return 'success';
+
+  const hasFailureText = text.includes('payment failed') || text.includes('payment unsuccessful')
+    || text.includes('transaction failed') || text.includes('declined')
+    || text.includes('authentication failed') || text.includes('otp failed')
+    || text.includes('unable to process') || text.includes('could not be processed')
+    || text.includes("couldn't process") || text.includes('payment cancelled') || text.includes('payment canceled');
+  if (hasFailureText) return 'failure';
+
   if (text.includes('qr code expired') || text.includes('payment request expired') || text.includes('session expired')) {
     return 'expired';
   }
 
-  // 3DS / Bank OTP verification screen (never reads OTP inputs; only observes challenge state)
-  const hasOtpChallenge = text.includes('enter otp') || text.includes('one-time password') || text.includes('verify your payment')
+  // 3DS / Bank OTP or Pending verification screen (never reads OTP inputs; only observes state)
+  const hasOtpOrPending = text.includes('enter otp') || text.includes('one-time password') || text.includes('verify your payment')
     || text.includes('3d secure') || text.includes('complete authentication') || text.includes('bank verification')
-    || text.includes('approve on your bank') || text.includes('waiting for bank');
-  if (hasOtpChallenge) return 'awaiting-otp';
+    || text.includes('approve on your bank') || text.includes('waiting for bank')
+    || text.includes('payment pending') || text.includes('pending verification');
+  if (hasOtpOrPending) return 'awaiting-otp';
 
-  if (first(dialog, rules.selectors.processing)) return 'processing';
+  if (first(dialog, rules.selectors.processing) || text.includes('processing payment') || text.includes('processing your payment') || text.includes('being processed')) {
+    return 'processing';
+  }
 
-  // Active QR indicators
+  // Active QR indicators (Screen 2 UPI QR — kept 100% intact)
   const hasQrElement = Boolean(first(dialog, rules.selectors.qr));
-  const hasUpiText = text.includes('complete payment') || text.includes('payment request expires') || text.includes('upi')
-    || text.includes('phonepe') || text.includes('googlepay') || text.includes('paytm') || text.includes('bhim')
+  const hasActiveQrText = text.includes('complete payment') || text.includes('payment request expires')
     || text.includes('scan qr') || text.includes('scan the qr') || text.includes('all supported apps');
+  if (hasQrElement || hasActiveQrText) return 'qr-active';
 
-  if (hasQrElement || hasUpiText) return 'qr-active';
+  // Screen 1 ("Add funds") radio isolation:
+  // If UPI radio is explicitly selected before the QR code appears, stay quiet and wait for Screen 2 QR.
+  if (selectedRadio.kind === 'UPI') return 'unknown';
 
-  // Active Card or Net Banking payment dialog
-  const hasCardOrBank = hasCardMask || text.includes('credit or debit card') || text.includes('debit or credit card')
+  // If Card or Net Banking radio is explicitly selected on Screen 1, activate Card/Bank mode immediately.
+  if (selectedRadio.kind === 'CARD' || selectedRadio.kind === 'NET_BANKING') return 'payment-active';
+
+  // Fallback for standalone UPI dialogs without radios (e.g. legacy/fixture UPI modal)
+  const hasUpiText = text.includes('upi') || text.includes('phonepe') || text.includes('googlepay') || text.includes('paytm') || text.includes('bhim');
+  if (hasUpiText && !hasCardMask && !text.includes('debit or credit card') && !text.includes('credit or debit card')) {
+    return 'qr-active';
+  }
+
+  // Active Card or Net Banking payment dialog (no UPI radio checked)
+  const hasCardOrBank = hasCardMask || text.includes('review your payment') || text.includes('this card will be verified')
+    || text.includes('credit or debit card') || text.includes('debit or credit card')
     || text.includes('credit card') || text.includes('debit card') || text.includes('net banking') || text.includes('netbanking')
-    || text.includes('visa') || text.includes('mastercard') || text.includes('rupay') || text.includes('pay now') || text.includes('add funds');
+    || text.includes('visa') || text.includes('mastercard') || text.includes('rupay') || text.includes('pay now');
   if (hasCardOrBank) return 'payment-active';
 
   return 'unknown';
 }
 
-function extractPaymentMethod(dialog: ReadableElement, hasCardMask: boolean): string {
-  const text = dialog.textContent?.toLowerCase() || '';
-  if (text.includes('phonepe') || text.includes('googlepay') || text.includes('paytm') || text.includes('bhim') || text.includes('upi') || text.includes('scan qr')) {
-    return 'UPI (Dynamic QR)';
+function extractPaymentMethod(dialog: ReadableElement, hasCardMask: boolean, selectedRadio: { kind: SelectedMethodKind; label?: string }, qrVisible: boolean): string {
+  // 1. Respect the explicitly selected radio button FIRST (prevents Screen 1 with both UPI & Card options from mislabeling Card as UPI).
+  if (selectedRadio.kind === 'CARD' || selectedRadio.kind === 'NET_BANKING') {
+    return selectedRadio.label || (selectedRadio.kind === 'NET_BANKING' ? 'Net Banking' : 'Credit / Debit Card');
   }
-
-  const checkedRadios = Array.from(dialog.querySelectorAll?.('input[type="radio"]:checked, [role="radio"][aria-checked="true"], [aria-selected="true"]') ?? []);
-  for (const radio of checkedRadios) {
-    const parentText = radio.parentElement?.textContent?.replace(/\s+/g, ' ').trim() || '';
-    if (parentText) return parentText.slice(0, 40);
+  const text = dialog.textContent?.toLowerCase() || '';
+  if (qrVisible || selectedRadio.kind === 'UPI' || text.includes('scan qr') || text.includes('phonepe') || text.includes('googlepay') || text.includes('paytm') || text.includes('bhim')) {
+    if (text.includes('phonepe') || text.includes('googlepay') || text.includes('paytm') || text.includes('bhim') || text.includes('upi') || text.includes('scan qr')) {
+      return 'UPI (Dynamic QR)';
+    }
+    return 'UPI';
   }
 
   if (text.includes('credit card') && !text.includes('debit')) return 'Credit Card';
@@ -254,16 +331,19 @@ export function parseDomSignals(documentLike: ReadableDocument, rules: DetectorR
   if (!dialog) return { qrVisible: false, dialogState: 'unknown', successVisible: false, signalNames: [] };
 
   const cardInfo = extractCardInfo(dialog);
-  const dialogState = stateFor(dialog, rules, Boolean(cardInfo.cardLast4));
+  const selectedRadio = detectSelectedMethodRadio(dialog);
+  const dialogState = stateFor(dialog, rules, Boolean(cardInfo.cardLast4), selectedRadio);
   const qrVisible = Boolean(first(dialog, rules.selectors.qr)) || dialogState === 'qr-active';
   const accountInfo = extractModalAccount(dialog);
   const amount = extractModalAmount(dialog);
-  const paymentMethod = extractPaymentMethod(dialog, Boolean(cardInfo.cardLast4));
-  const otpState = dialogState === 'awaiting-otp'
+  const paymentMethod = extractPaymentMethod(dialog, Boolean(cardInfo.cardLast4), selectedRadio, qrVisible);
+  const isCardOrBank = selectedRadio.kind === 'CARD' || selectedRadio.kind === 'NET_BANKING'
+    || Boolean(cardInfo.cardLast4) || /card|net ?bank/i.test(paymentMethod);
+  const otpState = dialogState === 'awaiting-otp' || (dialogState === 'processing' && isCardOrBank)
     ? 'AWAITING_OTP'
-    : dialogState === 'failure' && (cardInfo.cardLast4 || /card|net ?bank|otp|3d/i.test(paymentMethod + ' ' + (dialog.textContent || '')))
+    : dialogState === 'failure' && (isCardOrBank || /otp|3d|declined|unsuccessful/i.test(dialog.textContent || ''))
       ? 'FAILED'
-      : dialogState === 'success' && (cardInfo.cardLast4 || /card|net ?bank/i.test(paymentMethod))
+      : dialogState === 'success' && isCardOrBank
         ? 'VERIFIED'
         : undefined;
 

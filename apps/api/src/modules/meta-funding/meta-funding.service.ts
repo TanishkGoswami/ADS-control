@@ -74,6 +74,7 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
               data: { status: TopupReservationStatus.EXPIRED, releasedAt: now }
             });
           }
+          await this.releaseAutoLotIfDirect(tx, session);
           const latest = await tx.metaTopupEvent.aggregate({ where: { sessionId: session.id }, _max: { sequence: true } });
           await tx.metaTopupEvent.create({
             data: {
@@ -107,6 +108,26 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return expiredCount;
+  }
+
+  async listOwners(actor: AuthPrincipal) {
+    const [clients, vendors] = await Promise.all([
+      this.prisma.client.findMany({
+        where: { organizationId: actor.organizationId, status: 'ACTIVE' },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' }
+      }),
+      this.prisma.vendor.findMany({
+        where: { organizationId: actor.organizationId, status: 'ACTIVE' },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' }
+      })
+    ]);
+    return {
+      agency: { id: actor.organizationId, name: 'Agency Pool' },
+      clients,
+      vendors
+    };
   }
 
   async listAccounts(actor: AuthPrincipal) {
@@ -222,24 +243,62 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
           if (input.detectedMetaAccountId && this.metaId(input.detectedMetaAccountId) !== this.metaId(account.metaAdAccountId)) throw new ConflictException('Detected Meta account does not match selected account');
           if (input.visibleMetaAccountId && this.metaId(input.visibleMetaAccountId) !== this.metaId(account.metaAdAccountId)) throw new ConflictException('Visible Meta account does not match selected account');
           let request: any = null;
-          let lotId = input.fundLotId;
-          if (input.fundingSourceType === 'FUNDING_REQUEST') {
-            if (!input.fundingRequestId || input.fundLotId) throw new BadRequestException('A funding request source requires only fundingRequestId');
-            request = await tx.fundingRequest.findFirst({ where: { id: input.fundingRequestId, organizationId: actor.organizationId }, include: { fundLot: true } });
-            if (!request) throw new NotFoundException('Funding request not found');
-            if (![FundingRequestStatus.APPROVED, FundingRequestStatus.READY].includes(request.status)) throw new ConflictException('Funding request is not approved');
-            if (request.amountMinor !== amount) throw new ConflictException('Mapped amount does not match funding request');
-            if (request.targetAdAccountId && request.targetAdAccountId !== account.id) throw new ConflictException('Funding request targets another Ad Account');
-            lotId = request.fundLotId;
-          } else if (!lotId || input.fundingRequestId) throw new BadRequestException('A direct Fund Lot source requires only fundLotId');
-          const lot = request?.fundLot ?? await tx.fundLot.findFirst({ where: { id: lotId, organizationId: actor.organizationId } });
-          if (!lot) throw new NotFoundException('Fund lot not found');
-          this.assertEligibleLot(lot, input.currencyCode);
-          if (lot.locationAdAccountId !== account.id) {
-            throw new ConflictException('This funding source is allocated to another Ad Account');
+          let lot: any = null;
+          let ownerMeta: { ownerType?: string; ownerName?: string } = {};
+          if (input.fundingSourceType === 'DIRECT_CAPTURE') {
+            if (input.fundingRequestId || input.fundLotId) {
+              throw new BadRequestException('Direct capture does not accept fundingRequestId or fundLotId');
+            }
+            const ownerType = input.ownerType || 'AGENCY';
+            let ownerId = actor.organizationId;
+            let ownerName = 'Agency Pool';
+            if (ownerType === 'CLIENT') {
+              if (!input.ownerId) throw new BadRequestException('Select a client for client direct capture');
+              const client = await tx.client.findFirst({ where: { id: input.ownerId, organizationId: actor.organizationId }, select: { id: true, name: true } });
+              if (!client) throw new NotFoundException('Client not found');
+              ownerId = client.id;
+              ownerName = client.name;
+            } else if (ownerType === 'VENDOR') {
+              if (!input.ownerId) throw new BadRequestException('Select a vendor for vendor direct capture');
+              const vendor = await tx.vendor.findFirst({ where: { id: input.ownerId, organizationId: actor.organizationId }, select: { id: true, name: true } });
+              if (!vendor) throw new NotFoundException('Vendor not found');
+              ownerId = vendor.id;
+              ownerName = vendor.name;
+            }
+            lot = await tx.fundLot.create({
+              data: {
+                organizationId: actor.organizationId,
+                lotCode: `AUTO-${Date.now()}-${randomUUID().slice(0, 6)}`,
+                ownerType,
+                ownerId,
+                initialAmountMinor: amount,
+                currentAmountMinor: amount,
+                status: 'ALLOCATED',
+                locationAdAccountId: account.id,
+                currencyCode: 'INR'
+              }
+            });
+            ownerMeta = { ownerType, ownerName };
+          } else {
+            let lotId = input.fundLotId;
+            if (input.fundingSourceType === 'FUNDING_REQUEST') {
+              if (!input.fundingRequestId || input.fundLotId) throw new BadRequestException('A funding request source requires only fundingRequestId');
+              request = await tx.fundingRequest.findFirst({ where: { id: input.fundingRequestId, organizationId: actor.organizationId }, include: { fundLot: true } });
+              if (!request) throw new NotFoundException('Funding request not found');
+              if (![FundingRequestStatus.APPROVED, FundingRequestStatus.READY].includes(request.status)) throw new ConflictException('Funding request is not approved');
+              if (request.amountMinor !== amount) throw new ConflictException('Mapped amount does not match funding request');
+              if (request.targetAdAccountId && request.targetAdAccountId !== account.id) throw new ConflictException('Funding request targets another Ad Account');
+              lotId = request.fundLotId;
+            } else if (!lotId || input.fundingRequestId) throw new BadRequestException('A direct Fund Lot source requires only fundLotId');
+            lot = request?.fundLot ?? await tx.fundLot.findFirst({ where: { id: lotId, organizationId: actor.organizationId } });
+            if (!lot) throw new NotFoundException('Fund lot not found');
+            this.assertEligibleLot(lot, input.currencyCode);
+            if (lot.locationAdAccountId !== account.id) {
+              throw new ConflictException('This funding source is allocated to another Ad Account');
+            }
+            const aggregate = await tx.topupReservation.aggregate({ where: { fundLotId: lot.id, status: TopupReservationStatus.ACTIVE, expiresAt: { gt: new Date() } }, _sum: { amountMinor: true } });
+            if (lot.currentAmountMinor - (aggregate._sum.amountMinor ?? 0n) < amount) throw new ConflictException('Insufficient available fund balance');
           }
-          const aggregate = await tx.topupReservation.aggregate({ where: { fundLotId: lot.id, status: TopupReservationStatus.ACTIVE, expiresAt: { gt: new Date() } }, _sum: { amountMinor: true } });
-          if (lot.currentAmountMinor - (aggregate._sum.amountMinor ?? 0n) < amount) throw new ConflictException('Insufficient available fund balance');
           const session = await tx.metaTopupSession.create({ data: {
             organizationId: actor.organizationId, actorUserId: actor.userId, extensionDeviceId: actor.deviceId,
             fundingRequestId: request?.id, fundLotId: lot.id, detectedAdAccountId: input.detectedAdAccountId,
@@ -252,7 +311,7 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
             detectorVersion: input.detectorVersion, expiresAt: new Date(Date.now() + SESSION_TTL_MS)
           }});
           await tx.topupReservation.create({ data: { organizationId: actor.organizationId, sessionId: session.id, fundLotId: lot.id, fundingRequestId: request?.id, amountMinor: amount, currencyCode: 'INR', status: TopupReservationStatus.ACTIVE, expiresAt: session.expiresAt } });
-          const paymentMeta = this.sanitizePaymentMeta(input);
+          const paymentMeta = { ...this.sanitizePaymentMeta(input), ...ownerMeta };
           await this.event(tx, actor, session.id, 'TOPUP_MAPPED', input.idempotencyKey, { accountId: this.metaId(account.metaAdAccountId), amountMinor: amount.toString(), confidence: session.confidence, ...paymentMeta });
           await this.audit(tx, actor, 'TOPUP_MAPPED', 'META_TOPUP_SESSION', session.id, { accountId: this.metaId(account.metaAdAccountId), amountMinor: amount.toString(), ...paymentMeta });
           return this.wire({ ...session, paymentMeta });
@@ -293,6 +352,7 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
             data: { status: TopupReservationStatus.RELEASED, releasedAt: new Date() }
           });
         }
+        await this.releaseAutoLotIfDirect(tx, session);
       }
       await this.event(tx, actor, session.id, eventType, input.idempotencyKey, {
         ...paymentMeta,
@@ -344,6 +404,7 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
       const confirmed = input.decision === 'CONFIRM';
       await tx.metaTopupSession.update({ where: { id: session.id }, data: { financialReviewState: confirmed ? FinancialReviewState.CONFIRMED : FinancialReviewState.REJECTED, reviewedAt: new Date() } });
       await tx.topupReservation.update({ where: { sessionId }, data: confirmed ? { status: TopupReservationStatus.CONFIRMED, confirmedAt: new Date() } : { status: TopupReservationStatus.RELEASED, releasedAt: new Date() } });
+      if (!confirmed) await this.releaseAutoLotIfDirect(tx, session);
       await this.event(tx, actor, session.id, confirmed ? 'TOPUP_CONFIRMED' : 'TOPUP_REJECTED', `review:${session.id}:${input.decision}`, { reason: this.clean(input.reason) });
       await this.audit(tx, actor, confirmed ? 'TOPUP_CONFIRMED' : 'TOPUP_REJECTED', 'META_TOPUP_SESSION', session.id, { reason: this.clean(input.reason) });
       return this.getSession(actor, sessionId, tx);
@@ -362,6 +423,7 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
       const state = expired ? TopupOperationalState.EXPIRED : TopupOperationalState.CANCELLED;
       await tx.metaTopupSession.update({ where: { id: session.id }, data: { operationalState: state } });
       if (session.reservation?.status === TopupReservationStatus.ACTIVE) await tx.topupReservation.update({ where: { sessionId }, data: { status: expired ? TopupReservationStatus.EXPIRED : TopupReservationStatus.RELEASED, releasedAt: new Date() } });
+      await this.releaseAutoLotIfDirect(tx, session);
       await this.event(tx, actor, session.id, `TOPUP_${state}`, `${state.toLowerCase()}:${session.id}`, {});
       await this.audit(tx, actor, `TOPUP_${state}`, 'META_TOPUP_SESSION', session.id, {});
       return this.getSession(actor, sessionId, tx);
@@ -481,12 +543,22 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
       ...(input.otpVerificationState ? { otpVerificationState: input.otpVerificationState } : {})
     };
   }
+  private async releaseAutoLotIfDirect(tx: Tx, session: { fundingSourceType?: string | null; fundLotId?: string | null }) {
+    if (session.fundingSourceType !== 'DIRECT_CAPTURE' || !session.fundLotId) return;
+    if (typeof tx.fundLot?.updateMany !== 'function') return;
+    await tx.fundLot.updateMany({
+      where: { id: session.fundLotId, lotCode: { startsWith: 'AUTO-' } },
+      data: { status: 'REFUNDED', currentAmountMinor: 0n }
+    });
+  }
   private extractPaymentMeta(events?: Array<{ metadataJson?: unknown }>) {
-    const meta: { paymentMethod: string | null; cardLast4: string | null; paymentInstrumentLabel: string | null; otpVerificationState: string | null } = {
+    const meta: { paymentMethod: string | null; cardLast4: string | null; paymentInstrumentLabel: string | null; otpVerificationState: string | null; ownerType: string | null; ownerName: string | null } = {
       paymentMethod: null,
       cardLast4: null,
       paymentInstrumentLabel: null,
-      otpVerificationState: null
+      otpVerificationState: null,
+      ownerType: null,
+      ownerName: null
     };
     for (const ev of events ?? []) {
       const json = ev?.metadataJson && typeof ev.metadataJson === 'object' ? (ev.metadataJson as Record<string, unknown>) : null;
@@ -495,6 +567,8 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
       if (typeof json.cardLast4 === 'string') meta.cardLast4 = json.cardLast4;
       if (typeof json.paymentInstrumentLabel === 'string') meta.paymentInstrumentLabel = json.paymentInstrumentLabel;
       if (typeof json.otpVerificationState === 'string') meta.otpVerificationState = json.otpVerificationState;
+      if (typeof json.ownerType === 'string') meta.ownerType = json.ownerType;
+      if (typeof json.ownerName === 'string') meta.ownerName = json.ownerName;
     }
     return meta;
   }

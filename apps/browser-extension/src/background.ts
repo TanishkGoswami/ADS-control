@@ -1,4 +1,4 @@
-import { ApiError, ExtensionApi, type DeviceSession, type FundingAccount, type FundingSource } from './api.ts';
+import { ApiError, ExtensionApi, type DeviceSession, type FundingAccount, type FundingOwners, type FundingSource } from './api.ts';
 import { isApprovedBillingUrl, normalizeMetaAccountId } from './detector/url.ts';
 import { isDetectionEvidence } from './detector/evaluate.ts';
 import type { DetectionEvidence } from './detector/types.ts';
@@ -96,18 +96,21 @@ async function context(evidence: DetectionEvidence) {
     });
 
     const exactAccountId = matches.length === 1 && !evidence.blocked ? matches[0].id : undefined;
-    const [lots, requests] = exactAccountId
+    const defaultOwners: FundingOwners = { agency: { id: session.organizationId, name: 'Agency Pool' }, clients: [], vendors: [] };
+    const [lots, requests, owners] = exactAccountId
       ? await Promise.all([
           api.request<FundingSource[]>(`/meta-funding/eligibility?accountId=${encodeURIComponent(exactAccountId)}`),
-          api.request<FundingSource[]>('/meta-funding/requests')
+          api.request<FundingSource[]>('/meta-funding/requests'),
+          api.request<FundingOwners>('/meta-funding/owners').catch(() => defaultOwners)
         ])
-      : [[], []];
+      : [[], [], defaultOwners];
 
     const eligibleLots = new Map(lots.map((lot) => [lot.id, lot]));
     return {
       paired: true,
       accounts: exactAccountId ? matches : [],
       lots,
+      owners,
       requests: requests.filter((request) =>
         ['APPROVED', 'READY'].includes(request.status)
         && (!request.targetAdAccountId || request.targetAdAccountId === exactAccountId)
@@ -145,7 +148,10 @@ async function mapPayment(message: any) {
   if (!mappable || !e.amountMinor || e.currencyCode !== 'INR' || !(e.visibleAccountId || e.urlAccountId)) {
     throw new Error('An active payment dialog with an INR amount and account ID is required.');
   }
-  if (!['FUNDING_REQUEST', 'FUND_LOT'].includes(message.sourceType) || typeof message.sourceId !== 'string') {
+  if (!['FUNDING_REQUEST', 'FUND_LOT', 'DIRECT_CAPTURE'].includes(message.sourceType)) {
+    throw new Error('Select a valid funding source.');
+  }
+  if (message.sourceType !== 'DIRECT_CAPTURE' && typeof message.sourceId !== 'string') {
     throw new Error('Select a valid funding source.');
   }
   const device = await getSession();
@@ -157,7 +163,11 @@ async function mapPayment(message: any) {
   const otpVerificationState = paymentMethod && ['CREDIT_CARD', 'DEBIT_CARD', 'CARD', 'NET_BANKING'].includes(paymentMethod)
     ? 'AWAITING_OTP'
     : 'NOT_REQUIRED';
-  const idempotencyKey = `map:${message.attemptId}:${e.snapshotHash}:${message.selectedAdAccountId}:${message.sourceId}`;
+  const compact = (value: string) => value.replace(/-/g, '');
+  const sourceKey = message.sourceType === 'DIRECT_CAPTURE'
+    ? `d:${(message.ownerType || 'AGENCY').slice(0, 1)}:${compact(String(message.ownerId || device.organizationId))}`
+    : compact(String(message.sourceId));
+  const idempotencyKey = `map:${compact(message.attemptId)}:${e.snapshotHash}:${compact(String(message.selectedAdAccountId))}:${sourceKey}`.slice(0, 128);
   const body = {
     idempotencyKey,
     detectedMetaAccountId: e.urlAccountId,
@@ -172,7 +182,14 @@ async function mapPayment(message: any) {
     ...(e.cardLast4 ? { cardLast4: e.cardLast4 } : {}),
     ...(e.paymentInstrumentLabel ? { paymentInstrumentLabel: e.paymentInstrumentLabel } : {}),
     otpVerificationState,
-    ...(message.sourceType === 'FUNDING_REQUEST' ? { fundingRequestId: message.sourceId } : { fundLotId: message.sourceId })
+    ...(message.sourceType === 'FUNDING_REQUEST'
+      ? { fundingRequestId: message.sourceId }
+      : message.sourceType === 'FUND_LOT'
+        ? { fundLotId: message.sourceId }
+        : {
+            ownerType: message.ownerType || 'AGENCY',
+            ...(message.ownerType && message.ownerType !== 'AGENCY' && message.ownerId ? { ownerId: message.ownerId } : {})
+          })
   };
   const session = await api.request<any>('/meta-funding/sessions/map', { method: 'POST', body: JSON.stringify(body) });
   const metaAccountId = e.visibleAccountId || e.urlAccountId || '';
@@ -189,7 +206,125 @@ async function mapPayment(message: any) {
     [`activeSession:${message.tabId}`]: activeRecord,
     ...(metaAccountId ? { [`activeAccountSession:${metaAccountId}`]: activeRecord } : {})
   });
+  await clearStagedCardDraft(message.tabId, metaAccountId);
   return session;
+}
+
+interface ActiveSessionRecord {
+  id: string;
+  expiresAt: string;
+  metaAccountId: string;
+  deviceId: string;
+  paymentMethod?: string;
+  cardLast4?: string;
+  paymentInstrumentLabel?: string;
+}
+
+interface StagedCardDraft {
+  attemptId: string;
+  deviceId: string;
+  metaAccountId: string;
+  evidence: DetectionEvidence;
+  expiresAt: string;
+}
+
+const STAGED_CARD_TTL_MS = 30 * 60 * 1000;
+
+async function clearStagedCardDraft(tabId: number, metaAccountId?: string) {
+  const keys = [`stagedCard:${tabId}`, ...(metaAccountId ? [`stagedCardAccount:${metaAccountId}`] : [])];
+  await chrome.storage.session.remove(keys);
+}
+
+async function stageCardDraft(message: any, tabId: number) {
+  const e = message.evidence as DetectionEvidence;
+  if (e.dialogState !== 'payment-active' || e.blocked || !e.amountMinor || e.currencyCode !== 'INR') {
+    return { staged: false };
+  }
+  const metaAccountId = normalizeMetaAccountId(e.visibleAccountId || e.urlAccountId);
+  const device = await getSession();
+  if (!metaAccountId || !device || typeof message.attemptId !== 'string' || !/^[0-9a-f-]{36}$/.test(message.attemptId)) {
+    return { staged: false };
+  }
+  const draft: StagedCardDraft = {
+    attemptId: message.attemptId,
+    deviceId: device.deviceId,
+    metaAccountId,
+    evidence: e,
+    expiresAt: new Date(Date.now() + STAGED_CARD_TTL_MS).toISOString()
+  };
+  await chrome.storage.session.set({
+    [`stagedCard:${tabId}`]: draft,
+    [`stagedCardAccount:${metaAccountId}`]: draft
+  });
+  return { staged: true };
+}
+
+async function resolveStagedCardDraft(tabId: number, metaAccountId?: string) {
+  const tabKey = `stagedCard:${tabId}`;
+  const accKey = metaAccountId ? `stagedCardAccount:${metaAccountId}` : undefined;
+  const stored = await chrome.storage.session.get(accKey ? [tabKey, accKey] : [tabKey]);
+  const draft = (stored[tabKey] || (accKey ? stored[accKey] : undefined)) as StagedCardDraft | undefined;
+  return { draft, tabKey, accKey };
+}
+
+async function materializeStagedCardSession(tabId: number, outcomeEvidence: DetectionEvidence, metaAccountId?: string): Promise<ActiveSessionRecord | undefined> {
+  const { draft } = await resolveStagedCardDraft(tabId, metaAccountId);
+  const device = await getSession();
+  if (!draft || !device || draft.deviceId !== device.deviceId || Date.parse(draft.expiresAt) <= Date.now()) {
+    return undefined;
+  }
+  const canonicalId = normalizeMetaAccountId(metaAccountId || draft.metaAccountId);
+  if (!canonicalId || canonicalId !== draft.metaAccountId) return undefined;
+
+  const accounts = await api.request<FundingAccount[]>('/meta-funding/accounts');
+  const matches = accounts.filter((a) => normalizeMetaAccountId(a.metaAdAccountId) === canonicalId);
+  if (matches.length !== 1) return undefined;
+
+  const selectedAdAccountId = matches[0].id;
+  const amountMinor = outcomeEvidence.amountMinor || draft.evidence.amountMinor;
+  if (!amountMinor) return undefined;
+
+  const paymentMethod = canonicalPaymentMethod(outcomeEvidence) || canonicalPaymentMethod(draft.evidence) || 'CARD';
+  const cardLast4 = outcomeEvidence.cardLast4 || draft.evidence.cardLast4;
+  const paymentInstrumentLabel = outcomeEvidence.paymentInstrumentLabel || draft.evidence.paymentInstrumentLabel;
+  const compact = (value: string) => value.replace(/-/g, '');
+  const idempotencyKey = `auto:${compact(draft.attemptId)}:${compact(selectedAdAccountId)}:d:A:${compact(device.organizationId)}`.slice(0, 128);
+
+  const session = await api.request<any>('/meta-funding/sessions/map', {
+    method: 'POST',
+    body: JSON.stringify({
+      idempotencyKey,
+      detectedMetaAccountId: draft.evidence.urlAccountId || outcomeEvidence.urlAccountId,
+      visibleMetaAccountId: draft.evidence.visibleAccountId || outcomeEvidence.visibleAccountId,
+      selectedAdAccountId,
+      detectedAmountMinor: amountMinor,
+      selectedAmountMinor: amountMinor,
+      currencyCode: 'INR',
+      detectorVersion: outcomeEvidence.detectorVersion || draft.evidence.detectorVersion,
+      fundingSourceType: 'DIRECT_CAPTURE',
+      ownerType: 'AGENCY',
+      paymentMethod,
+      ...(cardLast4 ? { cardLast4 } : {}),
+      ...(paymentInstrumentLabel ? { paymentInstrumentLabel } : {}),
+      otpVerificationState: 'AWAITING_OTP'
+    })
+  });
+
+  const activeRecord: ActiveSessionRecord = {
+    id: session.id,
+    expiresAt: session.expiresAt,
+    deviceId: device.deviceId,
+    metaAccountId: canonicalId,
+    paymentMethod,
+    cardLast4,
+    paymentInstrumentLabel
+  };
+  await chrome.storage.session.set({
+    [`activeSession:${tabId}`]: activeRecord,
+    [`activeAccountSession:${canonicalId}`]: activeRecord
+  });
+  await clearStagedCardDraft(tabId, canonicalId);
+  return activeRecord;
 }
 
 async function resolveActiveSession(tabId: number, metaAccountId?: string) {
@@ -197,17 +332,18 @@ async function resolveActiveSession(tabId: number, metaAccountId?: string) {
   const accKey = metaAccountId ? `activeAccountSession:${metaAccountId}` : undefined;
   const keys = accKey ? [tabKey, accKey] : [tabKey];
   const stored = await chrome.storage.session.get(keys);
-  const active = (stored[tabKey] || (accKey ? stored[accKey] : undefined)) as {
-    id: string; expiresAt: string; metaAccountId: string; deviceId: string;
-    paymentMethod?: string; cardLast4?: string; paymentInstrumentLabel?: string;
-  } | undefined;
+  const active = (stored[tabKey] || (accKey ? stored[accKey] : undefined)) as ActiveSessionRecord | undefined;
   return { active, tabKey, accKey };
 }
 
 async function observeOtpState(message: any, tabId: number) {
   const evidence = message.evidence as DetectionEvidence;
-  const accountId = evidence.visibleAccountId || evidence.urlAccountId;
-  const { active, tabKey, accKey } = await resolveActiveSession(tabId, accountId);
+  const accountId = normalizeMetaAccountId(evidence.visibleAccountId || evidence.urlAccountId);
+  let { active, tabKey, accKey } = await resolveActiveSession(tabId, accountId);
+  if (!active && !evidence.blocked) {
+    active = await materializeStagedCardSession(tabId, evidence, accountId);
+    if (active) accKey = `activeAccountSession:${active.metaAccountId}`;
+  }
   if (!active || !evidence.otpState || !['AWAITING_OTP', 'FAILED'].includes(evidence.otpState) || evidence.blocked ||
       (accountId && accountId !== active.metaAccountId) || Date.parse(active.expiresAt) <= Date.now() ||
       (await getSession())?.deviceId !== active.deviceId) {
@@ -228,29 +364,41 @@ async function observeOtpState(message: any, tabId: number) {
   });
   if (evidence.otpState === 'FAILED') {
     await chrome.storage.session.remove(accKey ? [tabKey, accKey] : [tabKey]);
+    await clearStagedCardDraft(tabId, accountId || active.metaAccountId);
   }
   return { accepted: true, released: evidence.otpState === 'FAILED' };
 }
 
 async function closeTerminalSession(message: any, tabId: number) {
   const evidence = message.evidence as DetectionEvidence;
-  const accountId = evidence.visibleAccountId || evidence.urlAccountId;
-  const { active, tabKey, accKey } = await resolveActiveSession(tabId, accountId);
+  const accountId = normalizeMetaAccountId(evidence.visibleAccountId || evidence.urlAccountId);
+  let { active, tabKey, accKey } = await resolveActiveSession(tabId, accountId);
+  if (!active && evidence.dialogState === 'failure' && !evidence.blocked) {
+    active = await materializeStagedCardSession(tabId, evidence, accountId);
+    if (active) accKey = `activeAccountSession:${active.metaAccountId}`;
+  }
   if (!active || !['failure', 'expired'].includes(evidence.dialogState) || evidence.blocked ||
       (accountId && accountId !== active.metaAccountId) || (await getSession())?.deviceId !== active.deviceId) {
+    await clearStagedCardDraft(tabId, accountId);
     return { accepted: false };
   }
   const action = evidence.dialogState === 'expired' ? 'expire' : 'cancel';
   await api.request(`/meta-funding/sessions/${active.id}/${action}`, { method: 'POST' });
   await chrome.storage.session.remove(accKey ? [tabKey, accKey] : [tabKey]);
+  await clearStagedCardDraft(tabId, accountId || active.metaAccountId);
   return { accepted: true, released: true };
 }
 
 async function observe(message: any, tabId: number) {
   const evidence = message.evidence as DetectionEvidence;
-  const accountId = evidence.visibleAccountId || evidence.urlAccountId;
-  const { active, tabKey, accKey } = await resolveActiveSession(tabId, accountId);
-  if (!active || !evidence.successVisible || evidence.blocked || accountId !== active.metaAccountId ||
+  const accountId = normalizeMetaAccountId(evidence.visibleAccountId || evidence.urlAccountId);
+  let { active, tabKey, accKey } = await resolveActiveSession(tabId, accountId);
+  if (!active && evidence.successVisible && !evidence.blocked) {
+    active = await materializeStagedCardSession(tabId, evidence, accountId);
+    if (active) accKey = `activeAccountSession:${active.metaAccountId}`;
+  }
+  const effectiveAccountId = accountId || active?.metaAccountId;
+  if (!active || !evidence.successVisible || evidence.blocked || effectiveAccountId !== active.metaAccountId ||
       Date.parse(active.expiresAt) <= Date.now() || (await getSession())?.deviceId !== active.deviceId) {
     return { accepted: false };
   }
@@ -263,7 +411,7 @@ async function observe(message: any, tabId: number) {
     idempotencyKey: id,
     payload: {
       observedAmountMinor: message.evidence.amountMinor,
-      visibleMetaAccountId: accountId,
+      visibleMetaAccountId: effectiveAccountId,
       detectorVersion: message.evidence.detectorVersion,
       ...(paymentMethod ? { paymentMethod } : {}),
       ...(evidence.cardLast4 || active.cardLast4 ? { cardLast4: evidence.cardLast4 || active.cardLast4 } : {}),
@@ -272,6 +420,7 @@ async function observe(message: any, tabId: number) {
     }
   });
   await chrome.storage.session.remove(accKey ? [tabKey, accKey] : [tabKey]);
+  await clearStagedCardDraft(tabId, effectiveAccountId);
   void drain().catch(() => undefined);
   return { accepted: true, queued: true };
 }
@@ -304,7 +453,7 @@ async function ensureAlarms() {
   if (!(await chrome.alarms.get(RETRY_ALARM))) await chrome.alarms.create(RETRY_ALARM, { periodInMinutes: 1 });
 }
 void ensureAlarms().catch(() => undefined);
-chrome.tabs.onRemoved.addListener((tabId) => { void chrome.storage.session.remove(`activeSession:${tabId}`); });
+chrome.tabs.onRemoved.addListener((tabId) => { void chrome.storage.session.remove([`activeSession:${tabId}`, `stagedCard:${tabId}`]); });
 
 chrome.runtime.onInstalled.addListener(() => {
   void drain();
@@ -339,6 +488,7 @@ chrome.runtime.onMessage.addListener((m, s, reply) => {
     op = disconnect();
   } else if (isBillingTab && isDetectionEvidence(m?.evidence) && m.evidence.pageUrl === (s.tab?.url || s.url)) {
     if (m.type === 'GET_CONTEXT') op = context(m.evidence);
+    else if (m.type === 'STAGE_CARD_DRAFT') op = stageCardDraft(m, tabId);
     else if (m.type === 'MAP_TOPUP') op = mapPayment({ ...m, tabId });
     else if (m.type === 'META_TOPUP_OTP_STATE') op = observeOtpState(m, tabId);
     else if (m.type === 'META_TOPUP_TERMINAL') op = closeTerminalSession(m, tabId);

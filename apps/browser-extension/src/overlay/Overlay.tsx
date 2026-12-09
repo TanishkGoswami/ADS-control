@@ -13,6 +13,11 @@ interface AssistantContext {
   accounts?: Account[];
   lots?: Array<{ id: string; availableAmountMinor: string; status: string }>;
   requests?: Array<{ id: string; referenceCode: string; purpose: string; amountMinor: string; targetAdAccountId?: string }>;
+  owners?: {
+    agency: { id: string; name: string };
+    clients: Array<{ id: string; name: string }>;
+    vendors: Array<{ id: string; name: string }>;
+  };
   error?: string;
 }
 
@@ -183,60 +188,87 @@ export function renderOverlay(
     const targetAccountId = context.exactAccountId;
     const source = document.createElement('select');
     source.className = 'ac-select';
-    source.append(new Option('-- Select Approved Funding Source --', ''));
 
+    const directGroup = document.createElement('optgroup');
+    directGroup.label = 'Direct Capture (Exact Meta Amount)';
+    const agencyId = context.owners?.agency?.id || 'agency';
+    const agencyName = context.owners?.agency?.name || 'Agency Pool';
+    directGroup.append(new Option(`${agencyName} · Direct (${money(evidence.amountMinor)})`, `DIRECT_CAPTURE:AGENCY:${agencyId}`));
+    for (const client of context.owners?.clients ?? []) {
+      directGroup.append(new Option(`Client: ${client.name} · Direct`, `DIRECT_CAPTURE:CLIENT:${client.id}`));
+    }
+    for (const vendor of context.owners?.vendors ?? []) {
+      directGroup.append(new Option(`Vendor: ${vendor.name} · Direct`, `DIRECT_CAPTURE:VENDOR:${vendor.id}`));
+    }
+    source.append(directGroup);
+
+    const existingGroup = document.createElement('optgroup');
+    existingGroup.label = 'Approved Requests & Prepaid Lots';
     for (const request of context.requests ?? []) {
       if (request.amountMinor !== evidence.amountMinor || (request.targetAdAccountId && request.targetAdAccountId !== targetAccountId)) {
         continue;
       }
-      source.append(new Option(`Request: ${request.referenceCode} · ${request.purpose} (${money(request.amountMinor)})`, `FUNDING_REQUEST:${request.id}`));
+      existingGroup.append(new Option(`Request: ${request.referenceCode} · ${request.purpose} (${money(request.amountMinor)})`, `FUNDING_REQUEST:${request.id}`));
     }
 
     for (const lot of context.lots ?? []) {
       if (BigInt(lot.availableAmountMinor || '0') < BigInt(evidence.amountMinor)) continue;
-      source.append(new Option(`Prepaid Lot: Available ${money(lot.availableAmountMinor)}`, `FUND_LOT:${lot.id}`));
+      existingGroup.append(new Option(`Prepaid Lot: Available ${money(lot.availableAmountMinor)}`, `FUND_LOT:${lot.id}`));
     }
+    if (existingGroup.children.length > 0) {
+      source.append(existingGroup);
+    }
+
+    // Default to first existing approved request/lot if present, otherwise Agency Pool Direct Capture (1-click ready!)
+    source.value = existingGroup.children.length > 0
+      ? (existingGroup.children[0] as HTMLOptionElement).value
+      : `DIRECT_CAPTURE:AGENCY:${agencyId}`;
 
     body.append(field(
-      'Funding Allocation Source',
+      'Funding Source',
       source,
-      'Only funds allocated from a client wallet to this exact Ad Account are shown. Mapping reserves the selected amount; it does not complete the Meta payment.'
+      'Direct Capture automatically tracks the exact Meta QR/Card amount with no pre-allocation needed. You can also choose an existing approved request or prepaid lot.'
     ));
 
-    if (source.options.length === 1) {
-      body.append(message(`No approved funding source covers ${money(evidence.amountMinor)}. Create & approve a request in ADS Control first.`, 'error'));
-    }
-
-    const map = button('⚡ Map Approved Funds');
-    map.disabled = true;
+    const buttonLabelFor = (val: string) =>
+      val.startsWith('DIRECT_CAPTURE:') ? `⚡ Track Payment (${money(evidence.amountMinor)})` : '⚡ Map Approved Funds';
+    const map = button(buttonLabelFor(source.value));
+    map.disabled = !source.value;
     source.onchange = () => {
       map.disabled = !source.value;
+      map.textContent = buttonLabelFor(source.value);
     };
 
     const feedback = document.createElement('div');
     feedback.className = 'ac-feedback-area';
+    if (evidence.dialogState === 'payment-active') {
+      feedback.append(message('Auto-capture is armed for this card payment (Agency Pool) if you proceed directly to pay, or click Track Payment above to pick a specific Client/Vendor first.', 'info'));
+    }
 
     map.onclick = async () => {
       map.disabled = true;
-      feedback.replaceChildren(message('Mapping funds to top-up session...', 'info'));
-      const [sourceType, sourceId] = source.value.split(':');
+      feedback.replaceChildren(message('Recording payment session in ADS Control...', 'info'));
+      const parts = source.value.split(':');
+      const sourceType = parts[0];
+      const payload = sourceType === 'DIRECT_CAPTURE'
+        ? { sourceType, ownerType: parts[1], ownerId: parts[2] }
+        : { sourceType, sourceId: parts[1] };
       source.disabled = true;
       const result = await send({
         type: 'MAP_TOPUP',
         evidence,
         selectedAdAccountId: targetAccountId,
-        sourceType,
-        sourceId
-      }).catch((error) => ({ error: error instanceof Error ? error.message : 'Mapping failed.' }));
+        ...payload
+      }).catch((error) => ({ error: error instanceof Error ? error.message : 'Tracking failed.' }));
 
       if (!result?.id) {
         source.disabled = false;
         map.disabled = false;
-        feedback.replaceChildren(message(result?.error || "Mapping failed.", 'error'));
+        feedback.replaceChildren(message(result?.error || 'Tracking failed.', 'error'));
       } else {
         const nextStep = evidence.qrVisible
-          ? 'Funds mapped successfully! Proceed to scan and pay in Meta.'
-          : 'Funds mapped successfully! Proceed to pay and complete bank OTP in Meta.';
+          ? 'Payment tracked! Proceed to scan the QR and pay in Meta.'
+          : 'Payment tracked! Proceed to pay and complete bank OTP in Meta.';
         feedback.replaceChildren(message(nextStep, 'success'));
       }
     };

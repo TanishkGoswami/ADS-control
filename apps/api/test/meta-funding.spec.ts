@@ -107,6 +107,69 @@ describe('Meta Funding service', () => {
     assert.ok(events.some((event) => event.eventType === 'TOPUP_EXPIRED'));
   });
 
+  it('DIRECT_CAPTURE creates an auto FundLot for the exact Meta amount and voids it on cancel', async () => {
+    const events: any[] = [];
+    let autoLot: any = null;
+    let createdSession: any = null;
+    let createdReservation: any = null;
+    const tx: any = {
+      adAccount: {
+        findFirst: async () => ({ id: 'account-a', organizationId: actor.organizationId, metaAdAccountId: '123456789', currencyCode: 'INR' })
+      },
+      fundLot: {
+        create: async ({ data }: any) => { autoLot = { id: 'lot-auto-1', ...data }; return autoLot; },
+        updateMany: async ({ where, data }: any) => {
+          if (autoLot && where.id === autoLot.id && autoLot.lotCode.startsWith('AUTO-')) {
+            Object.assign(autoLot, data);
+            return { count: 1 };
+          }
+          return { count: 0 };
+        }
+      },
+      metaTopupSession: {
+        findUnique: async () => null,
+        findFirst: async () => createdSession ? { ...createdSession, reservation: createdReservation, events } : null,
+        create: async ({ data }: any) => { createdSession = { id: 'session-direct-1', ...data }; return createdSession; },
+        update: async ({ data }: any) => Object.assign(createdSession, data)
+      },
+      topupReservation: {
+        create: async ({ data }: any) => { createdReservation = { id: 'res-1', ...data }; return createdReservation; },
+        update: async ({ data }: any) => Object.assign(createdReservation, data)
+      },
+      metaTopupEvent: {
+        aggregate: async () => ({ _max: { sequence: events.length || null } }),
+        create: async ({ data }: any) => { events.push(data); return data; }
+      },
+      auditLog: { create: async () => ({}) }
+    };
+    const prisma: any = { ...tx, $transaction: async (fn: any) => fn(tx) };
+    const service = new MetaFundingService(prisma, {} as any, {} as any);
+
+    const mapped: any = await service.mapTopup(actor, {
+      idempotencyKey: 'direct-capture-0001',
+      selectedAdAccountId: 'account-a',
+      detectedAmountMinor: '1180000',
+      selectedAmountMinor: '1180000',
+      currencyCode: 'INR',
+      fundingSourceType: 'DIRECT_CAPTURE',
+      ownerType: 'AGENCY',
+      detectedMetaAccountId: '123456789',
+      visibleMetaAccountId: '123456789',
+      detectorVersion: 'fixture-v2',
+      paymentMethod: 'UPI_QR'
+    });
+    assert.equal(mapped.fundingSourceType, 'DIRECT_CAPTURE');
+    assert.equal(autoLot.initialAmountMinor, 1180000n);
+    assert.equal(autoLot.status, 'ALLOCATED');
+    assert.equal(autoLot.ownerType, 'AGENCY');
+
+    await service.closeSession(actor, createdSession.id);
+    assert.equal(createdSession.operationalState, 'CANCELLED');
+    assert.equal(createdReservation.status, 'RELEASED');
+    assert.equal(autoLot.status, 'REFUNDED');
+    assert.equal(autoLot.currentAmountMinor, 0n);
+  });
+
   it('contains no ledger dependency or ledger mutation call', () => {
     const source = readFileSync(new URL('../src/modules/meta-funding/meta-funding.service.ts', import.meta.url), 'utf8');
     assert.equal(source.includes('LedgerService'), false);
