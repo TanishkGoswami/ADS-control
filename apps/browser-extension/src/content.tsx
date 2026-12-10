@@ -4,9 +4,11 @@ import { isApprovedBillingUrl } from './detector/url.ts';
 import { renderOverlay } from './overlay/Overlay.tsx';
 
 const HOST_ID = 'ads-control-companion-root';
-const OBSERVER_DEBOUNCE_MS = 150;
+const OBSERVER_DEBOUNCE_MS = 120;
+const DRAFT_STAGE_DEBOUNCE_MS = 400;
 let observer: MutationObserver | undefined;
 let timer: number | undefined;
+let draftTimer: number | undefined;
 let lastSnapshot = '';
 let lastUrl = location.href;
 let dismissedForCurrentPayment = false;
@@ -16,6 +18,9 @@ let pendingSnapshot = '';
 let observedSnapshot = '';
 let observedOtpSnapshot = '';
 let stagedCardSnapshot = '';
+let userEditedAmountInModal = false;
+let lastContext: any = null;
+let lastContextKey = '';
 let paymentAttemptId = '';
 let routePollTimer: number | undefined;
 
@@ -32,6 +37,10 @@ function teardownInvalidatedContext(): void {
   if (timer !== undefined) {
     window.clearTimeout(timer);
     timer = undefined;
+  }
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer);
+    draftTimer = undefined;
   }
   if (routePollTimer !== undefined) {
     window.clearInterval(routePollTimer);
@@ -67,11 +76,18 @@ async function isAutoDetectEnabled(): Promise<boolean> {
 function removeAssistant(): void {
   observer?.disconnect();
   observer = undefined;
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer);
+    draftTimer = undefined;
+  }
   document.getElementById(HOST_ID)?.remove();
   lastSnapshot = '';
   observedSnapshot = '';
   observedOtpSnapshot = '';
   stagedCardSnapshot = '';
+  userEditedAmountInModal = false;
+  lastContext = null;
+  lastContextKey = '';
   pendingSnapshot = '';
   inspection += 1;
 }
@@ -111,9 +127,15 @@ async function inspect(force = false): Promise<any> {
 
   const evidence = evaluateDetection(location.href, document);
   if (!evidence) {
+    if (draftTimer !== undefined) {
+      window.clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
     document.getElementById(HOST_ID)?.remove();
     lastSnapshot = '';
     pendingSnapshot = '';
+    stagedCardSnapshot = '';
+    userEditedAmountInModal = false;
     inspection += 1;
     dismissedForCurrentPayment = false;
     manualScan = false;
@@ -126,12 +148,38 @@ async function inspect(force = false): Promise<any> {
 
   if (!isDetectionEvidence(evidence)) return { visible: false, error: 'Invalid detection evidence' };
   const attemptId = paymentAttemptId ||= crypto.randomUUID();
-  if (evidence.dialogState === 'payment-active' && !evidence.blocked && evidence.amountMinor && evidence.currencyCode === 'INR' && (evidence.visibleAccountId || evidence.urlAccountId)) {
-    if (stagedCardSnapshot !== evidence.snapshotHash) {
-      stagedCardSnapshot = evidence.snapshotHash;
-      void safeSendMessage({ type: 'STAGE_CARD_DRAFT', evidence, attemptId }).catch(() => {
-        if (stagedCardSnapshot === evidence.snapshotHash) stagedCardSnapshot = '';
-      });
+  const isEditableAmountScreen = evidence.signalNames.includes('amount-input');
+  if (isEditableAmountScreen && !evidence.amountMinor) {
+    if (draftTimer !== undefined) {
+      window.clearTimeout(draftTimer);
+      draftTimer = undefined;
+    }
+    if (stagedCardSnapshot) {
+      stagedCardSnapshot = '';
+      void safeSendMessage({ type: 'CLEAR_CARD_DRAFT', evidence }).catch(() => undefined);
+    }
+  } else if (evidence.dialogState === 'payment-active' && !evidence.blocked && evidence.amountMinor && evidence.currencyCode === 'INR' && (evidence.visibleAccountId || evidence.urlAccountId)) {
+    // Only auto-stage on Screen 2 ("Review your payment" — confirmed final amount) OR after the operator edits the Screen 1 input.
+    // Never silently stage Meta's untouched pre-filled default amount before the user edits or confirms.
+    const shouldStageNow = !isEditableAmountScreen || userEditedAmountInModal;
+    if (shouldStageNow && stagedCardSnapshot !== evidence.snapshotHash) {
+      if (draftTimer !== undefined) {
+        window.clearTimeout(draftTimer);
+        draftTimer = undefined;
+      }
+      const snap = evidence.snapshotHash;
+      const sendDraft = () => {
+        draftTimer = undefined;
+        stagedCardSnapshot = snap;
+        void safeSendMessage({ type: 'STAGE_CARD_DRAFT', evidence, attemptId }).catch(() => {
+          if (stagedCardSnapshot === snap) stagedCardSnapshot = '';
+        });
+      };
+      if (!isEditableAmountScreen) {
+        sendDraft();
+      } else {
+        draftTimer = window.setTimeout(sendDraft, DRAFT_STAGE_DEBOUNCE_MS);
+      }
     }
   }
   if (evidence.successVisible && observedSnapshot !== evidence.snapshotHash) {
@@ -158,25 +206,89 @@ async function inspect(force = false): Promise<any> {
   if (!force && hostPresent && evidence.snapshotHash === lastSnapshot) {
     return { visible: true, cached: true };
   }
-  if (!force && pendingSnapshot === evidence.snapshotHash) return { visible: false };
-  if (lastSnapshot && lastSnapshot !== evidence.snapshotHash) {
-    document.getElementById(HOST_ID)?.remove();
+  const accountContextKey = `${evidence.visibleAccountId || evidence.urlAccountId || ''}`;
+  const canReuseContext = !force && Boolean(lastContext) && lastContextKey === accountContextKey && lastContext.paired && !lastContext.error;
+  if (canReuseContext) {
+    pendingSnapshot = '';
+    lastSnapshot = evidence.snapshotHash;
+    dismissedForCurrentPayment = false;
+    renderOverlay(overlayContainer(), evidence, lastContext, (message) => safeSendMessage({ ...message, attemptId }), () => {
+      dismissedForCurrentPayment = true;
+      document.getElementById(HOST_ID)?.remove();
+    });
+    return {
+      visible: true,
+      url: location.href,
+      account: evidence.visibleAccountId || evidence.urlAccountId || 'Unknown Account',
+      accountName: evidence.visibleAccountName,
+      amount: evidence.amountText || 'Not detected',
+      qrVisible: evidence.qrVisible,
+      dialogState: evidence.dialogState
+    };
   }
+  if (!force && pendingSnapshot === evidence.snapshotHash) return { visible: false };
   const version = ++inspection;
   pendingSnapshot = evidence.snapshotHash;
   dismissedForCurrentPayment = false;
-
-  const context = await safeSendMessage({ type: 'GET_CONTEXT', evidence }).catch(() => ({
-    paired: false, error: 'Extension connection interrupted. Refresh this tab and try again.'
-  }));
-  if (version !== inspection || location.href !== pageUrl || !isContextValid()) return { visible: false };
-
-  pendingSnapshot = '';
-  lastSnapshot = evidence.snapshotHash;
-  renderOverlay(overlayContainer(), evidence, context, (message) => safeSendMessage({ ...message, attemptId }), () => {
+  const closeOverlay = () => {
     dismissedForCurrentPayment = true;
     document.getElementById(HOST_ID)?.remove();
-  });
+  };
+  const sendOverlayMessage = (message: Record<string, unknown>) => safeSendMessage({ ...message, attemptId });
+
+  // 1. Instant render (<20ms): check chrome.storage.session cache (survives MV3 sleep + modal close)
+  let renderedFast = false;
+  if (!force) {
+    const fast = await safeSendMessage({ type: 'GET_FAST_CONTEXT', evidence }).catch(() => null);
+    if (version !== inspection || location.href !== pageUrl || !isContextValid()) return { visible: false };
+    if (fast?.fast && fast?.paired && fast?.exactAccountId) {
+      renderedFast = true;
+      lastContext = fast;
+      lastContextKey = accountContextKey;
+      lastSnapshot = evidence.snapshotHash;
+      renderOverlay(overlayContainer(), evidence, fast, sendOverlayMessage, closeOverlay);
+    } else if (fast?.loading) {
+      renderOverlay(overlayContainer(), evidence, { paired: true, loading: true }, sendOverlayMessage, closeOverlay);
+    }
+  }
+
+  // 2. Refresh full eligibility + requests in background (non-blocking if fast render already succeeded)
+  const refreshFull = async () => {
+    const context = await safeSendMessage({ type: 'GET_CONTEXT', evidence }).catch(() => ({
+      paired: false, error: 'Extension connection interrupted. Refresh this tab and try again.'
+    }));
+    if (version !== inspection || location.href !== pageUrl || !isContextValid()) return;
+    pendingSnapshot = '';
+    lastSnapshot = evidence.snapshotHash;
+    const prevOwnersCount = (lastContext?.owners?.clients?.length || 0) + (lastContext?.owners?.vendors?.length || 0);
+    if (context?.paired && !context?.error) {
+      lastContext = context;
+      lastContextKey = accountContextKey;
+    } else if (!context?.paired || !renderedFast) {
+      lastContext = null;
+      lastContextKey = '';
+    }
+    // If fast render is already usable, re-render only if auth became unpaired OR new lots/requests/clients/vendors arrived (and user isn't actively opening the dropdown)
+    if (renderedFast) {
+      if (!context?.paired) {
+        renderOverlay(overlayContainer(), evidence, context, sendOverlayMessage, closeOverlay);
+        return;
+      }
+      if (context?.error) return;
+      const nextOwnersCount = (context?.owners?.clients?.length || 0) + (context?.owners?.vendors?.length || 0);
+      const hasExtraSources = Boolean(context?.lots?.length || context?.requests?.length || nextOwnersCount > prevOwnersCount);
+      const shadowActive = document.getElementById(HOST_ID)?.shadowRoot?.activeElement?.tagName === 'SELECT';
+      if (!hasExtraSources || shadowActive) return;
+    }
+    renderOverlay(overlayContainer(), evidence, context, sendOverlayMessage, closeOverlay);
+  };
+
+  if (renderedFast) {
+    pendingSnapshot = '';
+    void refreshFull();
+  } else {
+    await refreshFull();
+  }
 
   return {
     visible: true,
@@ -210,6 +322,7 @@ function startForRoute(): void {
     attributes: true,
     attributeFilter: ['aria-hidden', 'aria-modal', 'style', 'class', 'hidden']
   });
+  void safeSendMessage({ type: 'PREWARM_CONTEXT' }).catch(() => undefined);
   void inspect(false);
 }
 
@@ -246,7 +359,16 @@ if (window.top === window && !scope.adsControlCompanionLoaded) {
   }, 500);
 
   window.addEventListener('popstate', startForRoute);
-  document.addEventListener('input', scheduleInspect, true);
+  document.addEventListener('input', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.tagName === 'INPUT') {
+      const inputType = ((target as HTMLInputElement).type || '').toLowerCase();
+      if (!['radio', 'checkbox', 'password', 'hidden'].includes(inputType)) {
+        userEditedAmountInModal = true;
+      }
+    }
+    scheduleInspect();
+  }, true);
   document.addEventListener('change', scheduleInspect, true);
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.autoDetectQr?.newValue === false) {

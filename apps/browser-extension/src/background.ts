@@ -16,7 +16,125 @@ function approved(raw: string) {
   return isApprovedBillingUrl(raw);
 }
 
+const ACCOUNTS_CACHE_TTL_MS = 5 * 60_000;
+const ACCOUNTS_STORAGE_KEY = 'cache:fundingAccounts';
+const OWNERS_STORAGE_KEY = 'cache:fundingOwners';
+let cachedAccounts: { value: FundingAccount[]; expiresAt: number; token: string } | null = null;
+let inFlightAccounts: Promise<FundingAccount[]> | null = null;
+let cachedOwners: { value: FundingOwners; expiresAt: number; token: string } | null = null;
+let inFlightOwners: Promise<FundingOwners> | null = null;
+
+function clearApiCache() {
+  cachedAccounts = null;
+  inFlightAccounts = null;
+  cachedOwners = null;
+  inFlightOwners = null;
+  void chrome.storage.session.remove([ACCOUNTS_STORAGE_KEY, OWNERS_STORAGE_KEY]).catch(() => undefined);
+}
+
+async function readStoredAccounts(token: string): Promise<FundingAccount[] | null> {
+  if (cachedAccounts && cachedAccounts.token === token && cachedAccounts.expiresAt > Date.now()) {
+    return cachedAccounts.value;
+  }
+  const stored = await chrome.storage.session.get(ACCOUNTS_STORAGE_KEY).catch(() => ({})) as Record<string, any>;
+  const entry = stored[ACCOUNTS_STORAGE_KEY];
+  if (entry && entry.token === token && entry.expiresAt > Date.now() && Array.isArray(entry.value)) {
+    cachedAccounts = entry;
+    return entry.value;
+  }
+  return null;
+}
+
+async function readStoredOwners(token: string): Promise<FundingOwners | null> {
+  if (cachedOwners && cachedOwners.token === token && cachedOwners.expiresAt > Date.now()) {
+    return cachedOwners.value;
+  }
+  const stored = await chrome.storage.session.get(OWNERS_STORAGE_KEY).catch(() => ({})) as Record<string, any>;
+  const entry = stored[OWNERS_STORAGE_KEY];
+  if (entry && entry.token === token && entry.expiresAt > Date.now() && entry.value?.agency) {
+    cachedOwners = entry;
+    return entry.value;
+  }
+  return null;
+}
+
+async function getCachedAccounts(token: string): Promise<FundingAccount[]> {
+  const hit = await readStoredAccounts(token);
+  if (hit) return hit;
+  if (!inFlightAccounts) {
+    inFlightAccounts = api.request<FundingAccount[]>('/meta-funding/accounts')
+      .then((accounts) => {
+        const entry = { value: accounts, expiresAt: Date.now() + ACCOUNTS_CACHE_TTL_MS, token };
+        cachedAccounts = entry;
+        void chrome.storage.session.set({ [ACCOUNTS_STORAGE_KEY]: entry }).catch(() => undefined);
+        return accounts;
+      })
+      .finally(() => {
+        inFlightAccounts = null;
+      });
+  }
+  return inFlightAccounts;
+}
+
+async function getCachedOwners(token: string, fallback: FundingOwners): Promise<FundingOwners> {
+  const hit = await readStoredOwners(token);
+  if (hit) return hit;
+  if (!inFlightOwners) {
+    inFlightOwners = api.request<FundingOwners>('/meta-funding/owners')
+      .then((owners) => {
+        const entry = { value: owners, expiresAt: Date.now() + ACCOUNTS_CACHE_TTL_MS, token };
+        cachedOwners = entry;
+        void chrome.storage.session.set({ [OWNERS_STORAGE_KEY]: entry }).catch(() => undefined);
+        return owners;
+      })
+      .catch(() => fallback)
+      .finally(() => {
+        inFlightOwners = null;
+      });
+  }
+  return inFlightOwners;
+}
+
+async function prewarmContext() {
+  const session = await getSession();
+  if (!session) return { warmed: false };
+  const defaultOwners: FundingOwners = { agency: { id: session.organizationId, name: 'Agency Pool' }, clients: [], vendors: [] };
+  await Promise.all([
+    getCachedAccounts(session.token).catch(() => []),
+    getCachedOwners(session.token, defaultOwners).catch(() => defaultOwners)
+  ]);
+  return { warmed: true };
+}
+
+async function fastContext(evidence: DetectionEvidence) {
+  const session = await getSession();
+  if (!session) return { paired: false, fast: true };
+  const [accounts, owners] = await Promise.all([
+    readStoredAccounts(session.token),
+    readStoredOwners(session.token)
+  ]);
+  if (!accounts) return { paired: true, fast: false, loading: true };
+  const rawMetaId = evidence?.visibleAccountId || evidence?.urlAccountId;
+  const normMetaId = normalizeMetaAccountId(rawMetaId) || '';
+  const matches = accounts.filter((a) => {
+    const aNorm = normalizeMetaAccountId(a.metaAdAccountId) || '';
+    return Boolean(normMetaId && aNorm === normMetaId);
+  });
+  const exactAccountId = matches.length === 1 && !evidence.blocked ? matches[0].id : undefined;
+  const defaultOwners: FundingOwners = { agency: { id: session.organizationId, name: 'Agency Pool' }, clients: [], vendors: [] };
+  return {
+    paired: true,
+    fast: true,
+    accounts: exactAccountId ? matches : [],
+    lots: [],
+    requests: [],
+    owners: owners || defaultOwners,
+    exactAccountId
+  };
+}
+
 async function claim(code: string, deviceName: string) {
+  clearApiCache();
   const session = await api.request<DeviceSession>('/auth/extension/claim', {
     method: 'POST',
     body: JSON.stringify({ code: code.trim(), deviceName: deviceName.trim(), extensionVersion: chrome.runtime.getManifest().version })
@@ -67,6 +185,7 @@ async function pairingStatus() {
 }
 
 async function disconnect() {
+  clearApiCache();
   const session = await getSession();
   if (session) {
     try {
@@ -85,7 +204,7 @@ async function context(evidence: DetectionEvidence) {
   const session = await getSession();
   if (!session) return { paired: false };
   try {
-    const accounts = await api.request<FundingAccount[]>('/meta-funding/accounts');
+    const accounts = await getCachedAccounts(session.token);
 
     const rawMetaId = evidence?.visibleAccountId || evidence?.urlAccountId;
     const normMetaId = normalizeMetaAccountId(rawMetaId) || '';
@@ -97,11 +216,15 @@ async function context(evidence: DetectionEvidence) {
 
     const exactAccountId = matches.length === 1 && !evidence.blocked ? matches[0].id : undefined;
     const defaultOwners: FundingOwners = { agency: { id: session.organizationId, name: 'Agency Pool' }, clients: [], vendors: [] };
+    const safeList = <T,>(promise: Promise<T[]>): Promise<T[]> => promise.catch((err) => {
+      if (err instanceof ApiError && err.status === 401) throw err;
+      return [];
+    });
     const [lots, requests, owners] = exactAccountId
       ? await Promise.all([
-          api.request<FundingSource[]>(`/meta-funding/eligibility?accountId=${encodeURIComponent(exactAccountId)}`),
-          api.request<FundingSource[]>('/meta-funding/requests'),
-          api.request<FundingOwners>('/meta-funding/owners').catch(() => defaultOwners)
+          safeList(api.request<FundingSource[]>(`/meta-funding/eligibility?accountId=${encodeURIComponent(exactAccountId)}`)),
+          safeList(api.request<FundingSource[]>('/meta-funding/requests')),
+          getCachedOwners(session.token, defaultOwners)
         ])
       : [[], [], defaultOwners];
 
@@ -121,6 +244,7 @@ async function context(evidence: DetectionEvidence) {
     };
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
+      clearApiCache();
       if ((await getSession())?.token === session.token) await chrome.storage.local.remove('deviceSession');
       return { paired: false, error: error.message };
     }
@@ -130,10 +254,16 @@ async function context(evidence: DetectionEvidence) {
 
 function canonicalPaymentMethod(evidence: DetectionEvidence): 'UPI_QR' | 'UPI_ID' | 'CREDIT_CARD' | 'DEBIT_CARD' | 'CARD' | 'NET_BANKING' | undefined {
   const raw = (evidence.paymentMethod || '').toLowerCase();
-  if (evidence.qrVisible || raw.includes('qr')) return 'UPI_QR';
+  if (evidence.qrVisible) return 'UPI_QR';
+  if (evidence.cardLast4) {
+    if (raw.includes('credit card')) return 'CREDIT_CARD';
+    if (raw.includes('debit card')) return 'DEBIT_CARD';
+    return 'CARD';
+  }
+  if (raw.includes('qr')) return 'UPI_QR';
   if (raw.includes('credit card')) return 'CREDIT_CARD';
   if (raw.includes('debit card')) return 'DEBIT_CARD';
-  if (evidence.cardLast4 || raw.includes('card') || raw.includes('visa') || raw.includes('mastercard') || raw.includes('rupay')) return 'CARD';
+  if (raw.includes('card') || raw.includes('visa') || raw.includes('mastercard') || raw.includes('rupay')) return 'CARD';
   if (raw.includes('net banking') || raw.includes('netbanking')) return 'NET_BANKING';
   if (raw.includes('upi')) return 'UPI_ID';
   return undefined;
@@ -276,7 +406,7 @@ async function materializeStagedCardSession(tabId: number, outcomeEvidence: Dete
   const canonicalId = normalizeMetaAccountId(metaAccountId || draft.metaAccountId);
   if (!canonicalId || canonicalId !== draft.metaAccountId) return undefined;
 
-  const accounts = await api.request<FundingAccount[]>('/meta-funding/accounts');
+  const accounts = await getCachedAccounts(device.token);
   const matches = accounts.filter((a) => normalizeMetaAccountId(a.metaAdAccountId) === canonicalId);
   if (matches.length !== 1) return undefined;
 
@@ -284,9 +414,10 @@ async function materializeStagedCardSession(tabId: number, outcomeEvidence: Dete
   const amountMinor = outcomeEvidence.amountMinor || draft.evidence.amountMinor;
   if (!amountMinor) return undefined;
 
-  const paymentMethod = canonicalPaymentMethod(outcomeEvidence) || canonicalPaymentMethod(draft.evidence) || 'CARD';
   const cardLast4 = outcomeEvidence.cardLast4 || draft.evidence.cardLast4;
   const paymentInstrumentLabel = outcomeEvidence.paymentInstrumentLabel || draft.evidence.paymentInstrumentLabel;
+  const rawMethod = canonicalPaymentMethod(outcomeEvidence) || canonicalPaymentMethod(draft.evidence) || 'CARD';
+  const paymentMethod = cardLast4 && rawMethod === 'UPI_QR' ? 'CARD' : rawMethod;
   const compact = (value: string) => value.replace(/-/g, '');
   const idempotencyKey = `auto:${compact(draft.attemptId)}:${compact(selectedAdAccountId)}:d:A:${compact(device.organizationId)}`.slice(0, 128);
 
@@ -486,9 +617,13 @@ chrome.runtime.onMessage.addListener((m, s, reply) => {
     op = pairingStatus();
   } else if (isPopup && m?.type === 'DISCONNECT') {
     op = disconnect();
+  } else if (isBillingTab && m?.type === 'PREWARM_CONTEXT') {
+    op = prewarmContext();
   } else if (isBillingTab && isDetectionEvidence(m?.evidence) && m.evidence.pageUrl === (s.tab?.url || s.url)) {
-    if (m.type === 'GET_CONTEXT') op = context(m.evidence);
+    if (m.type === 'GET_FAST_CONTEXT') op = fastContext(m.evidence);
+    else if (m.type === 'GET_CONTEXT') op = context(m.evidence);
     else if (m.type === 'STAGE_CARD_DRAFT') op = stageCardDraft(m, tabId);
+    else if (m.type === 'CLEAR_CARD_DRAFT') op = clearStagedCardDraft(tabId, normalizeMetaAccountId(m.evidence.visibleAccountId || m.evidence.urlAccountId)).then(() => ({ cleared: true }));
     else if (m.type === 'MAP_TOPUP') op = mapPayment({ ...m, tabId });
     else if (m.type === 'META_TOPUP_OTP_STATE') op = observeOtpState(m, tabId);
     else if (m.type === 'META_TOPUP_TERMINAL') op = closeTerminalSession(m, tabId);
