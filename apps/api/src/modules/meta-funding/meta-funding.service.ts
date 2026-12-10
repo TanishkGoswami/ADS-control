@@ -36,10 +36,20 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
 
   private async invalidateFundingCache(organizationId?: string, opts?: { includeAuth?: boolean }): Promise<void> {
     if (typeof this.cache?.delPattern !== 'function') return;
-    await this.cache.delPattern(organizationId ? `meta-funding:${organizationId}:*` : 'meta-funding:*');
+    const prefix = organizationId ? `meta-funding:${organizationId}` : 'meta-funding:*';
     if (opts?.includeAuth) {
-      await this.cache.delPattern('auth:*');
+      await Promise.all([
+        this.cache.delPattern(`${prefix}:devices:*`),
+        this.cache.delPattern('auth:*')
+      ]);
+      return;
     }
+    // Payment/request writes only change activity, eligibility, and requests — keep accounts & owners warm in Redis!
+    await Promise.all([
+      this.cache.delPattern(`${prefix}:activity:*`),
+      this.cache.delPattern(`${prefix}:eligibility:*`),
+      this.cache.delPattern(`${prefix}:requests*`)
+    ]);
   }
 
   private scheduleExpirySweep(organizationId: string): void {

@@ -18,6 +18,7 @@ interface AssistantContext {
     clients: Array<{ id: string; name: string }>;
     vendors: Array<{ id: string; name: string }>;
   };
+  loading?: boolean;
   error?: string;
 }
 
@@ -121,6 +122,9 @@ export function renderOverlay(
   } else if (!context.paired) {
     status.className = 'ac-badge ac-badge--muted';
     status.textContent = 'Not paired';
+  } else if (context.loading) {
+    status.className = 'ac-badge ac-badge--muted';
+    status.textContent = 'Syncing...';
   } else if (context.exactAccountId || context.accounts?.length) {
     status.className = 'ac-badge ac-badge--success';
     status.textContent = 'Connected';
@@ -158,7 +162,7 @@ export function renderOverlay(
   card.className = 'ac-card';
   card.append(
     row('Ad Account', detectedName, shortId(detectedId)),
-    row('Payment Amount', evidence.amountText || 'Not detected'),
+    row('Payment Amount', evidence.amountText || (evidence.signalNames.includes('amount-input') ? 'Enter amount' : 'Not detected')),
     row('Payment Method', evidence.paymentMethod || (evidence.qrVisible ? 'UPI (Dynamic QR)' : 'Auto-detected'), evidence.paymentInstrumentLabel),
     row('Payment State', stateLabels[evidence.dialogState] || (evidence.qrVisible ? 'UPI QR Active' : 'Dialog detected'))
   );
@@ -174,6 +178,8 @@ export function renderOverlay(
       unknown: 'Waiting for an active payment dialog'
     };
     body.append(message(state[evidence.dialogState], evidence.successVisible ? 'success' : evidence.dialogState === 'failure' ? 'error' : 'info'));
+  } else if (context.loading) {
+    body.append(message('Loading account & funding sources...', 'info'));
   } else if (context.error) {
     body.append(message(context.error, 'error'));
   } else if (!context.paired) {
@@ -183,7 +189,12 @@ export function renderOverlay(
   } else if (!context.exactAccountId) {
     body.append(message(`${detectedName} (${shortId(detectedId)}) is not linked in ADS Control. Please sync Meta assets in dashboard.`, 'error'));
   } else if (!evidence.amountMinor || evidence.currencyCode !== 'INR') {
-    body.append(message('Waiting for valid INR payment amount from Meta modal...', 'info'));
+    body.append(message(
+      evidence.signalNames.includes('amount-input')
+        ? 'Enter a valid INR payment amount in Meta to track.'
+        : 'Waiting for valid INR payment amount from Meta modal...',
+      'info'
+    ));
   } else {
     const targetAccountId = context.exactAccountId;
     const source = document.createElement('select');

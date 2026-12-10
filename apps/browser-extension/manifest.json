@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ads Control Companion",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "Matches Meta Ads payment dialogs with funds approved in ADS Control.",
   "permissions": ["storage", "alarms", "activeTab", "scripting", "tabs"],
   "host_permissions": [

@@ -294,3 +294,64 @@ test('Live Meta "Review your payment" card confirmation modal is detected with e
   assert.equal(result.paymentInstrumentLabel, 'Visa •••• 5647');
   assert.equal(isDetectionEvidence(result), true);
 });
+
+test('Add Funds modal treats amount <input> as single source of truth (never falls back to default text when cleared) and classifies masked card over unselected Paytm/UPI', () => {
+  const buildModal = (inputValue: string): ReadableDocument => {
+    const outerWrapper = {
+      textContent: 'Amount to add ₹91,665.00 Estimated GST included Visa •••• 4242 Credit or debit card Paytm UPI Net Banking',
+      getAttribute: () => null,
+      matches: () => false,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as ReadableElement;
+    const amountFieldWrap = {
+      textContent: 'Amount to add ₹',
+      parentElement: outerWrapper,
+      getAttribute: () => null,
+      matches: () => false,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as ReadableElement;
+    const amountInput = {
+      tagName: 'INPUT',
+      type: 'text',
+      value: inputValue,
+      textContent: '',
+      parentElement: amountFieldWrap,
+      getAttribute: (name: string) => (name === 'type' ? 'text' : null),
+      matches: () => false,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as ReadableElement;
+    const dialog = {
+      textContent: 'Add funds Amount to add ₹91,665.00 Visa •••• 4242 Paytm UPI Net Banking Next',
+      getAttribute: () => null,
+      matches: () => false,
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel === 'input' ? [amountInput] : [])
+    } as unknown as ReadableElement;
+    return {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => sel.includes('[role="dialog"]') ? [dialog] : []
+    };
+  };
+
+  // 1. When operator clears the default 91,665 input, amount must be undefined (never fall back to static ₹91,665.00).
+  const cleared = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', buildModal(''));
+  assert.ok(cleared);
+  assert.equal(cleared.amountMinor, undefined);
+  assert.equal(cleared.signalNames.includes('amount-input'), true);
+  assert.equal(cleared.paymentMethod, 'Credit / Debit Card');
+  assert.equal(cleared.cardLast4, '4242');
+  assert.equal(cleared.qrVisible, false);
+
+  // 2. When operator types manual amount 250, extension reads ₹250.00 (25000 minor) and classifies as Card (never UPI QR).
+  const typed = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=123456789012345', buildModal('250'));
+  assert.ok(typed);
+  assert.equal(typed.amountMinor, '25000');
+  assert.equal(typed.amountText, '₹250.00');
+  assert.equal(typed.paymentMethod, 'Credit / Debit Card');
+  assert.equal(typed.cardLast4, '4242');
+  assert.equal(typed.qrVisible, false);
+  assert.equal(isDetectionEvidence(typed), true);
+});
