@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -49,7 +49,7 @@ export class MetaService {
         },
         orderBy: { createdAt: 'desc' }
       });
-    }, 60);
+    }, 300);
   }
 
   async disconnectConnection(connectionId: string, organizationId?: string, requestingUserId?: string) {
@@ -68,6 +68,7 @@ export class MetaService {
 
     if (!conn) {
       await this.cache.delPattern('meta:*');
+      await this.cache.delPattern('meta-funding:*');
       await this.cache.delPattern('reports:*');
       return {
         success: true,
@@ -226,7 +227,7 @@ export class MetaService {
         },
         orderBy: { name: 'asc' }
       });
-    }, 60);
+    }, 300);
   }
 
   async getAdAccountDetails(id: string) {
@@ -246,7 +247,7 @@ export class MetaService {
           spendFacts: { orderBy: { spendDate: 'desc' }, take: 30 }
         }
       });
-    }, 60);
+    }, 300);
   }
 
   private extractEffectiveBalanceMinor(acc: any, fallback: bigint = 0n): bigint {
@@ -323,6 +324,13 @@ export class MetaService {
    */
   async syncMetaAssets(organizationId?: string, userId?: string, targetConnectionId?: string) {
     const orgId = await this.prisma.resolveOrgId(organizationId);
+    const lockKey = `lock:meta-sync:${orgId}:${targetConnectionId || userId || 'ALL'}`;
+    const lockToken = typeof this.cache?.acquireLock === 'function'
+      ? await this.cache.acquireLock(lockKey, 120_000)
+      : 'no-cache-lock';
+    if (!lockToken) {
+      throw new ConflictException('A Meta sync is already running for this scope. Please wait a moment and retry.');
+    }
     this.logger.log(`Starting live Meta Graph API asset synchronization (orgId: ${orgId}, user: ${userId || 'ALL'})...`);
 
     try {
@@ -520,6 +528,7 @@ export class MetaService {
       );
 
       await this.cache.delPattern('meta:*');
+      await this.cache.delPattern('meta-funding:*');
       await this.cache.delPattern('reports:*');
 
       this.realtime.broadcast('META_ASSETS_UPDATED', {
@@ -551,10 +560,14 @@ export class MetaService {
       };
     } catch (err: any) {
       this.logger.error(`Live Meta Sync Error: ${err?.message || err}`);
-      if (err instanceof BadRequestException) {
+      if (err instanceof BadRequestException || err instanceof ConflictException) {
         throw err;
       }
       throw new BadRequestException(`Meta API Sync Failed: ${err?.message || err}`);
+    } finally {
+      if (lockToken && lockToken !== 'no-cache-lock' && typeof this.cache?.releaseLock === 'function') {
+        await this.cache.releaseLock(lockKey, lockToken).catch(() => {});
+      }
     }
   }
 

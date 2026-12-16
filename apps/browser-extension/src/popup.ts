@@ -57,7 +57,7 @@ async function scanCurrentTab(output: HTMLElement, button: HTMLButtonElement) {
       feedback(output, 'success', result.qrVisible ? 'Payment QR detected' : 'Payment dialog detected',
         [account, result.amount].filter(Boolean).join(' · '));
     } else {
-      feedback(output, 'neutral', 'No payment dialog detected', result?.error || 'Open Add Funds or the UPI payment dialog in Meta Billing and try again.');
+      feedback(output, 'neutral', 'No payment dialog detected', result?.error || 'Open Add Funds (UPI QR, Card, or Net Banking) in Meta Billing and try again.');
     }
   } catch (error) {
     feedback(output, 'error', 'Could not scan this tab', error instanceof Error ? error.message : undefined);
@@ -85,14 +85,14 @@ function renderPaired(deviceId: string, expiresAt: string | undefined, autoDetec
     <section class="content" aria-labelledby="panel-title">
       <div class="intro">
         <h1 id="panel-title">Payment assistant</h1>
-        <p>Open a payment dialog in Meta Billing to detect its QR code.</p>
+        <p>Open a UPI QR, Card, or Net Banking payment dialog in Meta Billing to map approved funds.</p>
       </div>
-      <p id="offline-note" class="notice notice--neutral" hidden>ADS Control is offline. Check that the local API is running on port 4000.</p>
+      <p id="offline-note" class="notice notice--neutral" hidden>ADS Control is offline. Check your internet connection or try again shortly.</p>
 
       <label class="toggle-row" for="auto-detect-switch">
         <span class="toggle-copy">
-          <strong>Detect QR automatically</strong>
-          <span>Show the assistant when a payment dialog opens.</span>
+          <strong>Detect payments automatically</strong>
+          <span>Show the assistant when a QR, Card, or Net Banking dialog opens.</span>
         </span>
         <span class="switch">
           <input type="checkbox" role="switch" id="auto-detect-switch" aria-label="Detect QR automatically" ${autoDetect ? 'checked' : ''}>

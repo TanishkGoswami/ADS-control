@@ -1,4 +1,4 @@
-import { ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { AuthPrincipal, ExtensionPairingClaimInput } from '@ads-control/shared';
 import * as bcrypt from 'bcryptjs';
 import { Prisma } from '@prisma/client';
@@ -25,6 +25,12 @@ export class AuthService {
   async login(dto: LoginDto) {
     const input = typeof dto?.emailOrUsername === 'string' ? dto.emailOrUsername.trim() : '';
     const password = typeof dto?.password === 'string' ? dto.password.trim() : '';
+    if (input && typeof this.cache?.consumeRateLimit === 'function') {
+      const rl = await this.cache.consumeRateLimit(`rl:login:${input.toLowerCase()}`, 20, 300);
+      if (!rl.allowed) {
+        throw new HttpException(`Too many login attempts. Try again in ${rl.retryAfterSeconds}s.`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
     if (!input || input.length > 254 || !password || password === 'demo123' || Buffer.byteLength(password) > 72) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -117,8 +123,8 @@ export class AuthService {
       role: user.role as any,
       sessionKind: 'WEB'
     };
-    if (actor.role !== 'CLIENT') await this.cache.set(`auth:session:${tokenHash}`, actor, 180);
-    await this.cache.set(`auth:user:${user.id}`, this.toUser(user), 180);
+    if (actor.role !== 'CLIENT') await this.cache.set(`auth:session:${tokenHash}`, actor, 300);
+    await this.cache.set(`auth:user:${user.id}`, this.toUser(user), 300);
 
     this.realtime.broadcast('USERS_UPDATED', { organizationId: orgId, userId: user.id });
 
@@ -130,7 +136,7 @@ export class AuthService {
       const user = await this.prisma.userProfile.findFirst({ where: { id: actor.userId, organizationId: actor.organizationId, status: 'ACTIVE' } });
       if (!user) throw new UnauthorizedException('User session not found');
       return this.toUser(user);
-    }, 120);
+    }, 300);
   }
 
   async createPairing(actor: AuthPrincipal) {
@@ -142,6 +148,12 @@ export class AuthService {
   }
 
   async claimPairing(input: ExtensionPairingClaimInput) {
+    if (typeof this.cache?.consumeRateLimit === 'function') {
+      const rl = await this.cache.consumeRateLimit(`rl:pairing-claim:${(input.deviceName || 'ext').slice(0, 32).toLowerCase()}`, 20, 300);
+      if (!rl.allowed) {
+        throw new HttpException(`Too many pairing attempts. Try again in ${rl.retryAfterSeconds}s.`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
     const now = new Date();
     const codeHash = hashBearerToken(input.code);
     return this.prisma.$transaction(async (tx) => {
@@ -155,6 +167,11 @@ export class AuthService {
       const expiresAt = new Date(Date.now() + DEVICE_SESSION_MS);
       const device = await tx.extensionDevice.create({ data: { organizationId: challenge.organizationId, userId: challenge.userId, tokenHash: hashBearerToken(token), name: input.deviceName, version: input.extensionVersion, expiresAt, lastSeenAt: now } });
       return { token, expiresAt, deviceId: device.id, organizationId: challenge.organizationId };
+    }).then(async (paired) => {
+      if (typeof this.cache?.delPattern === 'function') {
+        await this.cache.delPattern(`meta-funding:${paired.organizationId}:*`);
+      }
+      return paired;
     });
   }
 
@@ -170,6 +187,7 @@ export class AuthService {
     const result = await this.prisma.extensionDevice.updateMany({ where: { id: deviceId, organizationId: actor.organizationId, userId: actor.userId, revokedAt: null }, data: { revokedAt: new Date() } });
     if (result.count !== 1) throw new UnauthorizedException('Device not found or already revoked');
     await this.cache.delPattern('auth:*');
+    await this.cache.delPattern(`meta-funding:${actor.organizationId}:*`);
     return { revoked: true };
   }
 

@@ -103,6 +103,6 @@ export class ReportsService {
         unresolvedDiscrepanciesCount: reconciliationDiscrepancies,
         openAlertsCount: alerts
       };
-    }, 60);
+    }, 300);
   }
 }

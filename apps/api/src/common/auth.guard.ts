@@ -11,9 +11,12 @@ export const hashBearerToken = (token: string) => createHash('sha256').update(to
 // In-memory debounce map to prevent writing to DB on every 10ms HTTP request
 const lastSeenDebounce = new Map<string, number>();
 const DEBOUNCE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+const SESSION_CACHE_TTL_SECONDS = 300; // 5 minutes (invalidated on logout/revoke/user update)
 
 @Injectable()
 export class AuthGuard implements CanActivate {
+  private readonly inFlightLookups = new Map<string, Promise<AuthPrincipal>>();
+
   constructor(
     @Inject(Reflector) private readonly reflector: Reflector,
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -35,11 +38,24 @@ export class AuthGuard implements CanActivate {
     const tokenHash = hashBearerToken(token);
     const sessionCacheKey = `auth:session:${tokenHash}`;
 
-    // 1. Check ultra-fast cache first (<0.1ms)
+    // 1. Check ultra-fast L1/L2 cache first (<0.5ms)
     const cachedActor = await this.cache.get<AuthPrincipal>(sessionCacheKey);
     if (cachedActor && cachedActor.role !== 'CLIENT') return this.authorize(context, cachedActor);
 
-    // 2. Query DB if not in cache
+    // 2. Single-flight DB lookup so parallel page-load requests share 1 DB query (no cache stampede)
+    let lookup = this.inFlightLookups.get(tokenHash);
+    if (!lookup) {
+      lookup = this.resolveActorFromDb(tokenHash, sessionCacheKey).finally(() => {
+        this.inFlightLookups.delete(tokenHash);
+      });
+      this.inFlightLookups.set(tokenHash, lookup);
+    }
+
+    const actor = await lookup;
+    return this.authorize(context, actor);
+  }
+
+  private async resolveActorFromDb(tokenHash: string, sessionCacheKey: string): Promise<AuthPrincipal> {
     const now = new Date();
     const webSession = await this.prisma.webSession.findUnique({
       where: { tokenHash },
@@ -53,7 +69,7 @@ export class AuthGuard implements CanActivate {
         throw new UnauthorizedException('Client account is inactive');
       }
       actor = { userId: webSession.userId, organizationId: webSession.organizationId, role: webSession.user.role, sessionKind: 'WEB' };
-      
+
       // Debounce DB write for lastSeenAt asynchronously
       const lastUpdated = lastSeenDebounce.get(webSession.id) || 0;
       if (Date.now() - lastUpdated > DEBOUNCE_INTERVAL_MS) {
@@ -72,9 +88,9 @@ export class AuthGuard implements CanActivate {
 
     if (!actor) throw new UnauthorizedException('Session is expired, revoked, or inactive');
 
-    // 3. Cache valid session for 180s (3 minutes)
-    if (actor.role !== 'CLIENT') await this.cache.set(sessionCacheKey, actor, 180);
-    return this.authorize(context, actor);
+    // 3. Cache valid non-client session in L1+L2 Redis
+    if (actor.role !== 'CLIENT') await this.cache.set(sessionCacheKey, actor, SESSION_CACHE_TTL_SECONDS);
+    return actor;
   }
 
   private authorize(context: ExecutionContext, actor: AuthPrincipal): boolean {

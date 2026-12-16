@@ -98,7 +98,8 @@ export enum FundingRequestStatus {
 
 export enum TopupFundingSourceType {
   FUNDING_REQUEST = 'FUNDING_REQUEST',
-  FUND_LOT = 'FUND_LOT'
+  FUND_LOT = 'FUND_LOT',
+  DIRECT_CAPTURE = 'DIRECT_CAPTURE'
 }
 
 export enum TopupConfidence {

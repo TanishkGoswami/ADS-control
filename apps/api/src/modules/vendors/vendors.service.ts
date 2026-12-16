@@ -25,7 +25,7 @@ export class VendorsService {
         },
         orderBy: { name: 'asc' }
       });
-    }, 60);
+    }, 300);
   }
 
   async createVendor(organizationId: string | undefined, input: CreateVendorInput) {
@@ -43,6 +43,7 @@ export class VendorsService {
     });
 
     await this.cache.delPattern('vendors:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
@@ -90,6 +91,7 @@ export class VendorsService {
     }, { timeout: 15000 });
 
     await this.cache.delPattern('vendors:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
@@ -193,6 +195,7 @@ export class VendorsService {
     }, { timeout: 15000 });
 
     await this.cache.delPattern('vendors:*');
+    await this.cache.delPattern('meta-funding:*');
     await this.cache.delPattern('reports:*');
     return result;
   }
