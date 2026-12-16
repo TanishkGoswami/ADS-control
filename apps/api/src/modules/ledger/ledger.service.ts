@@ -39,7 +39,7 @@ export class LedgerService {
         where: { organizationId: orgId },
         orderBy: { accountCode: 'asc' }
       });
-    }, 60);
+    }, 300);
   }
 
   /**
@@ -167,6 +167,6 @@ export class LedgerService {
           }
         }
       });
-    }, 60);
+    }, 300);
   }
 }

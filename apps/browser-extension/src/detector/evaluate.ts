@@ -79,9 +79,16 @@ export function isDetectionEvidence(value: unknown): value is DetectionEvidence 
   const candidate = value as Record<string, unknown>;
   const allowed = new Set([
     'pageUrl', 'urlAccountId', 'visibleAccountId', 'visibleAccountName', 'amountText', 'amountMinor', 'paymentMethod',
+    'cardLast4', 'paymentInstrumentLabel', 'otpState',
     'currencyCode', 'qrVisible', 'dialogState', 'successVisible', 'signalNames', 'confidence',
     'blocked', 'requiresConfirmation', 'detectorVersion', 'snapshotHash'
   ]);
+  if (candidate.cardLast4 !== undefined && (typeof candidate.cardLast4 !== 'string' || !/^\d{4}$/.test(candidate.cardLast4))) {
+    return false;
+  }
+  if (candidate.paymentInstrumentLabel !== undefined && (typeof candidate.paymentInstrumentLabel !== 'string' || /\d{6,}/.test(candidate.paymentInstrumentLabel.replace(/[\s-]/g, '')))) {
+    return false;
+  }
   return Object.keys(candidate).every((key) => allowed.has(key))
     && typeof candidate.pageUrl === 'string'
     && typeof candidate.qrVisible === 'boolean'

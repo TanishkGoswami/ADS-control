@@ -1,0 +1,48 @@
+# Production-grade Redis sidecar for ADS Control (Cache + Locks + Rate Limits + Pub/Sub)
+# Usage:
+#   REDIS_PASSWORD="your-strong-secret" docker compose -f docker-compose.redis.yml up -d
+#   Then set in apps/api/.env:
+#   REDIS_URL="redis://:your-strong-secret@127.0.0.1:6379"
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ads-control-redis
+    restart: unless-stopped
+    # Bind ONLY to loopback so Redis is never exposed to the public internet
+    ports:
+      - "127.0.0.1:6379:6379"
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Redis}
+      - --maxmemory
+      - 256mb
+      # Evict least-recently-used keys when RAM fills up (ideal for cache + ephemeral guards)
+      - --maxmemory-policy
+      - allkeys-lru
+      # Pure cache/lock/rate-limit mode: disable disk RDB/AOF snapshots to avoid fork latency spikes
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      # Non-blocking background freeing of large evicted/expired keys
+      - --lazyfree-lazy-eviction
+      - "yes"
+      - --lazyfree-lazy-expire
+      - "yes"
+      - --lazyfree-lazy-server-del
+      - "yes"
+      # Operational observability: log any command slower than 10ms
+      - --slowlog-log-slower-than
+      - "10000"
+      - --slowlog-max-len
+      - "128"
+      - --tcp-keepalive
+      - "60"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting Redis}

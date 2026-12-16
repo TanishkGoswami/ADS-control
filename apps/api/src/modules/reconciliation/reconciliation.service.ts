@@ -88,7 +88,7 @@ export class ReconciliationService {
         }
       }
       return Array.from(map.values());
-    }, 60);
+    }, 300);
   }
 
   async reconcileAdAccount(organizationId: string, adAccountId: string) {

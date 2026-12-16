@@ -1,5 +1,6 @@
 export type DetectorConfidence = 'high' | 'medium' | 'low' | 'blocked';
-export type DialogState = 'qr-active' | 'processing' | 'success' | 'failure' | 'expired' | 'unknown';
+export type DialogState = 'qr-active' | 'payment-active' | 'awaiting-otp' | 'processing' | 'success' | 'failure' | 'expired' | 'unknown';
+export type OtpState = 'NOT_REQUIRED' | 'AWAITING_OTP' | 'VERIFIED' | 'FAILED';
 
 export interface DetectorRules {
   version: string;
@@ -19,6 +20,9 @@ export interface DetectorRules {
 
 export interface ReadableElement {
   textContent: string | null;
+  value?: string;
+  tagName?: string;
+  type?: string;
   parentElement?: ReadableElement | null;
   getAttribute(name: string): string | null;
   matches(selector: string): boolean;
@@ -39,6 +43,9 @@ export interface DomSignals {
   amountMinor?: string;
   currencyCode?: 'INR';
   paymentMethod?: string;
+  cardLast4?: string;
+  paymentInstrumentLabel?: string;
+  otpState?: OtpState;
   qrVisible: boolean;
   dialogState: DialogState;
   successVisible: boolean;

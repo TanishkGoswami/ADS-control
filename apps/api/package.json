@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "nest build",
-    "dev": "pnpm --filter @ads-control/database run db:generate && nest start --watch",
-    "start": "node dist/main.js",
+    "build": "node init && nest build",
+    "dev": "node init && pnpm --filter @ads-control/database run db:generate && nest start --watch",
+    "start": "node init && node dist/main.js",
     "test": "node --import tsx --test test/ledger.spec.ts"
   },
   "dependencies": {

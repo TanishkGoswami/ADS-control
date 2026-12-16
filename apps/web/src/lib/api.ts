@@ -92,6 +92,7 @@ export const fetchExtensionDevices = async () => (await apiClient.get('/meta-fun
 export const revokeExtensionDevice = async (id: string) => (await apiClient.delete(`/meta-funding/devices/${id}`)).data;
 export const fetchFundingActivity = async (query: FundingActivityQuery) => (await apiClient.get('/meta-funding/activity', { params: query })).data;
 export const fetchFundingSession = async (id: string) => (await apiClient.get(`/meta-funding/sessions/${id}`)).data;
+export const cancelFundingSession = async (id: string) => (await apiClient.post(`/meta-funding/sessions/${id}/cancel`)).data;
 export const reviewFundingSession = async (id: string, decision: 'CONFIRM' | 'REJECT', reason?: string) => (await apiClient.patch(`/meta-funding/sessions/${id}/review`, { decision, reason })).data;
 
 // Dashboard Metrics Query with Instant SWR Cache

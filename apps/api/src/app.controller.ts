@@ -1,13 +1,17 @@
 import { Controller, Get, Header, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { TelemetryService } from './common/telemetry.service';
+import { CacheService } from './common/cache/cache.service';
 import { Public } from './common/public.decorator';
 import { ApiExcludeController } from '@nestjs/swagger';
 
 @ApiExcludeController()
 @Controller()
 export class AppController {
-  constructor(private readonly telemetry: TelemetryService) {}
+  constructor(
+    private readonly telemetry: TelemetryService,
+    private readonly cache: CacheService
+  ) {}
 
   @Public()
   @Get('health')
@@ -17,6 +21,7 @@ export class AppController {
       service: 'ads-control-api',
       version: '1.0.0',
       timestamp: new Date().toISOString(),
+      cache: this.cache.getStatus(),
       metrics: this.telemetry.getMetrics()
     };
   }

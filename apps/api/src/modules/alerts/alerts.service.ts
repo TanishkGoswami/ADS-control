@@ -40,7 +40,7 @@ export class AlertsService {
           { updatedAt: 'desc' }
         ]
       });
-    }, 30);
+    }, 120);
   }
 
   /**
