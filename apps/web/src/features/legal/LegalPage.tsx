@@ -31,6 +31,15 @@ const privacySections = [
     body: <p>Meta platform data is used only to provide the features requested by the connecting user and their organization. ADS Control does not sell Meta platform data or use it to build advertising profiles for unrelated purposes. Access is limited to authorized workspace users according to their role.</p>
   },
   {
+    title: 'Ads Control Companion browser extension',
+    body: (
+      <>
+        <p>The Ads Control Companion Chrome extension operates strictly on authorized Meta Ads Manager and Meta Business Billing pages for paired workspace operators. When a Meta funding or payment dialog is open, the extension reads only the Meta Ad Account identifier and name, the INR payment amount, the payment method type (such as UPI QR, Card, or Net Banking), already-masked card display labels (last 4 digits only, if shown by Meta), and the payment dialog state (active, awaiting bank verification, completed, failed, or expired).</p>
+        <p>The extension never reads, collects, stores, or transmits full card numbers (PAN), CVV/CVC security codes, card expiry dates, bank OTP codes, passwords, or browsing activity outside Meta Ads billing pages. Extension data is transmitted exclusively to the paired ADS Control backend over HTTPS and is never sold or shared with third parties for advertising or unrelated purposes.</p>
+      </>
+    )
+  },
+  {
     title: 'Sharing and service providers',
     body: <p>We may share information with infrastructure, database, hosting, security, and technical service providers only where needed to operate ADS Control. We may also disclose information when required by law, to protect legal rights, or during a business reorganization subject to appropriate safeguards. We do not sell personal information.</p>
   },

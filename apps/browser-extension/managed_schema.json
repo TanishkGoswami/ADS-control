@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "deviceToken": {
+      "title": "Managed Device Bearer Token",
+      "description": "Optional pre-paired ADS Control device token provisioned by IT / Chrome Browser Cloud Management so all Chrome profiles on this workstation connect automatically.",
+      "type": "string"
+    },
+    "deviceId": {
+      "title": "Managed Device ID",
+      "description": "ADS Control device ID corresponding to deviceToken.",
+      "type": "string"
+    },
+    "organizationId": {
+      "title": "Organization ID",
+      "description": "ADS Control organization ID corresponding to deviceToken.",
+      "type": "string"
+    },
+    "expiresAt": {
+      "title": "Credential Expiry (ISO-8601)",
+      "description": "Optional ISO timestamp for the managed credential expiry.",
+      "type": "string"
+    }
+  }
+}
