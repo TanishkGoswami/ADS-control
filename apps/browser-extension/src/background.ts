@@ -8,7 +8,28 @@ const API_BASE = (import.meta.env.VITE_EXTENSION_API_BASE || 'https://adscontrol
 const HEARTBEAT_ALARM = 'ads-control-heartbeat';
 const RETRY_ALARM = 'ads-control-event-retry';
 const storage = { get: (key: string) => chrome.storage.local.get(key), set: (value: Record<string, unknown>) => chrome.storage.local.set(value) };
-const getSession = async () => (await chrome.storage.local.get('deviceSession')).deviceSession as DeviceSession | undefined;
+async function getManagedSession(): Promise<DeviceSession | undefined> {
+  try {
+    const managed = await chrome.storage.managed?.get(['deviceToken', 'deviceId', 'organizationId', 'expiresAt']);
+    if (!managed || typeof managed.deviceToken !== 'string' || !managed.deviceToken.trim()) return undefined;
+    const token = managed.deviceToken.trim();
+    const deviceId = typeof managed.deviceId === 'string' && managed.deviceId.trim() ? managed.deviceId.trim() : 'managed-policy';
+    const organizationId = typeof managed.organizationId === 'string' ? managed.organizationId.trim() : '';
+    const expiresAt = typeof managed.expiresAt === 'string' && !Number.isNaN(Date.parse(managed.expiresAt))
+      ? managed.expiresAt
+      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    return { token, deviceId, organizationId, expiresAt };
+  } catch {
+    return undefined;
+  }
+}
+async function getSessionWithSource(): Promise<{ session: DeviceSession; managed: boolean } | undefined> {
+  const local = (await chrome.storage.local.get('deviceSession')).deviceSession as DeviceSession | undefined;
+  if (local?.token) return { session: local, managed: false };
+  const managed = await getManagedSession();
+  return managed ? { session: managed, managed: true } : undefined;
+}
+const getSession = async (): Promise<DeviceSession | undefined> => (await getSessionWithSource())?.session;
 const api = new ExtensionApi(API_BASE, getSession);
 const queue = new DurableEventQueue(storage);
 
@@ -145,8 +166,9 @@ async function claim(code: string, deviceName: string) {
 }
 
 async function heartbeat() {
-  const session = await getSession();
-  if (!session) throw new ApiError(401, 'Pair this browser first.');
+  const resolved = await getSessionWithSource();
+  if (!resolved) throw new ApiError(401, 'Pair this browser first.');
+  const { session, managed } = resolved;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3500);
   try {
@@ -156,7 +178,12 @@ async function heartbeat() {
       signal: controller.signal
     });
     if ((await getSession())?.token === session.token) {
-      await chrome.storage.local.set({ deviceSession: { ...session, expiresAt: result.expiresAt }, lastHeartbeatAt: result.lastSeenAt });
+      // Never copy a managed IT policy token into chrome.storage.local so policy token rotations always take effect immediately.
+      if (managed) {
+        await chrome.storage.local.set({ lastHeartbeatAt: result.lastSeenAt });
+      } else {
+        await chrome.storage.local.set({ deviceSession: { ...session, expiresAt: result.expiresAt }, lastHeartbeatAt: result.lastSeenAt });
+      }
       void drain().catch(() => undefined);
     }
     return result;
@@ -186,10 +213,11 @@ async function pairingStatus() {
 
 async function disconnect() {
   clearApiCache();
-  const session = await getSession();
-  if (session) {
+  const resolved = await getSessionWithSource();
+  // Only revoke per-profile local tokens; never let one profile revoke a shared IT-managed policy token.
+  if (resolved && !resolved.managed) {
     try {
-      await api.request(`/auth/extension/devices/${session.deviceId}`, { method: 'DELETE' });
+      await api.request(`/auth/extension/devices/${resolved.session.deviceId}`, { method: 'DELETE' });
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 401)) throw error;
     }
@@ -197,7 +225,9 @@ async function disconnect() {
   await chrome.storage.local.remove(['deviceSession', 'lastHeartbeatAt']);
   await chrome.storage.session.clear();
   await queue.clear();
-  return { paired: false, status: 'DISCONNECTED' };
+  return resolved?.managed
+    ? { paired: true, status: 'CONNECTED', managed: true }
+    : { paired: false, status: 'DISCONNECTED' };
 }
 
 async function context(evidence: DetectionEvidence) {
@@ -568,7 +598,15 @@ async function drain() {
 
 async function injectExistingMetaTabs() {
   const tabs = await chrome.tabs.query({
-    url: ['https://*.facebook.com/*', 'https://*.meta.com/*', 'https://facebook.com/*', 'https://business.facebook.com/*', 'https://adsmanager.facebook.com/*']
+    url: [
+      'https://adsmanager.facebook.com/*',
+      'https://business.facebook.com/*',
+      'https://www.facebook.com/ads/*',
+      'https://www.facebook.com/adsmanager/*',
+      'https://www.facebook.com/billing*',
+      'https://adsmanager.meta.com/*',
+      'https://business.meta.com/*'
+    ]
   });
   await Promise.all(tabs.filter((tab) => tab.id !== undefined).map((tab) => ensureContentScript(tab.id!, tab.url)));
 }

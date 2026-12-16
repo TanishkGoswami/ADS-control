@@ -1,6 +1,6 @@
 import { defineConfig, build } from 'vite';
 import { resolve } from 'node:path';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
 
 export default defineConfig({
   plugins: [
@@ -39,8 +39,13 @@ export default defineConfig({
           }
         });
 
-        // 3. Copy manifest.json
+        // 3. Copy manifest.json, managed policy schema, and store icons
         copyFileSync('manifest.json', 'dist/manifest.json');
+        copyFileSync('managed_schema.json', 'dist/managed_schema.json');
+        mkdirSync('dist/icons', { recursive: true });
+        for (const size of ['16', '48', '128']) {
+          copyFileSync(`icons/icon-${size}.png`, `dist/icons/icon-${size}.png`);
+        }
       }
     }
   ],
