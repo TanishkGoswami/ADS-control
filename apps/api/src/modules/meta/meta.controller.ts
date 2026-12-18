@@ -1,8 +1,9 @@
-import { Controller, ForbiddenException, Get, Post, Delete, Param, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Post, Delete, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import type { AuthPrincipal } from '@ads-control/shared';
 import { CurrentActor } from '../../common/current-actor.decorator';
 import { MetaService } from './meta.service';
+import { ConnectMetaTokenDto } from './dto/connect-meta-token.dto';
 
 @ApiTags('Meta Assets')
 @Controller('api/v1/meta')
@@ -20,6 +21,23 @@ export class MetaController {
   @ApiOperation({ summary: 'Get Meta connections hierarchy' })
   async getConnections(@CurrentActor() actor: AuthPrincipal) {
     return this.metaService.getConnections(actor.organizationId, this.connectionOwner(actor));
+  }
+
+  @Post('connections/token')
+  @ApiOperation({ summary: 'Connect Meta assets directly using a validated Meta System User or Graph API Access Token' })
+  async connectWithToken(@Body() dto: ConnectMetaTokenDto, @CurrentActor() actor: AuthPrincipal) {
+    this.connectionOwner(actor);
+    // Ads Managers always own connections they create (and Admins always have org-wide access).
+    // Admins may assign to a specific Ads Manager OR grant access to all active Ads Managers at once.
+    const ownerUserId = actor.role === 'ADMIN' ? (dto.userId?.trim() || actor.userId) : actor.userId;
+    const grantAllAdsManagers = actor.role === 'ADMIN' && Boolean(dto.grantAllAdsManagers);
+    return this.metaService.connectWithAccessToken(
+      actor.organizationId,
+      ownerUserId,
+      dto.accessToken,
+      dto.label,
+      grantAllAdsManagers
+    );
   }
 
   @Post('connections/:id/disconnect')

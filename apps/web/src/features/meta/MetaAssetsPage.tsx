@@ -25,7 +25,8 @@ import {
   AlertCircle,
   CheckCircle2,
   Info,
-  ArrowUpDown
+  ArrowUpDown,
+  KeyRound
 } from 'lucide-react';
 import {
   fetchMetaAdAccounts,
@@ -33,6 +34,7 @@ import {
   handleAdAccountRestrictionApi,
   fetchMetaOAuthUrlApi,
   fetchMetaConnectionsApi,
+  connectMetaWithTokenApi,
   disconnectMetaConnectionApi,
   deleteMetaConnectionApi,
   fetchUsersApi,
@@ -57,6 +59,12 @@ export const MetaAssetsPage: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lockingId, setLockingId] = useState<string | null>(null);
   const [isConnectionsModalOpen, setIsConnectionsModalOpen] = useState<boolean>(false);
+  const [isTokenModalOpen, setIsTokenModalOpen] = useState<boolean>(false);
+  const [tokenInput, setTokenInput] = useState<string>('');
+  const [tokenLabel, setTokenLabel] = useState<string>('');
+  const [tokenOwnerUserId, setTokenOwnerUserId] = useState<string>('');
+  const [isConnectingToken, setIsConnectingToken] = useState<boolean>(false);
+  const [tokenError, setTokenError] = useState<string>('');
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [connSearch, setConnSearch] = useState('');
   const [connFilter, setConnFilter] = useState<'ALL' | 'ACTIVE' | 'DISCONNECTED'>('ALL');
@@ -176,6 +184,42 @@ export const MetaAssetsPage: React.FC = () => {
         message: err?.response?.data?.message || err.message,
         type: 'error'
       });
+    }
+  };
+
+  const handleConnectWithToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = tokenInput.trim();
+    if (!trimmed) {
+      setTokenError('Please paste a valid Meta Access Token.');
+      return;
+    }
+    setIsConnectingToken(true);
+    setTokenError('');
+    try {
+      const grantAll = isUserAdmin && tokenOwnerUserId === 'ALL_ADS_MANAGERS';
+      const result = await connectMetaWithTokenApi({
+        accessToken: trimmed,
+        ...(tokenLabel.trim() ? { label: tokenLabel.trim() } : {}),
+        ...(isUserAdmin && tokenOwnerUserId && !grantAll ? { userId: tokenOwnerUserId } : {}),
+        ...(grantAll ? { grantAllAdsManagers: true } : {})
+      });
+      setIsTokenModalOpen(false);
+      setTokenInput('');
+      setTokenLabel('');
+      setTokenOwnerUserId('');
+      await loadData(true);
+      setNotification({
+        isOpen: true,
+        title: 'Meta Access Token Connected',
+        message: result?.message || 'Meta assets connected and synchronized.',
+        type: 'success'
+      });
+    } catch (err: any) {
+      const rawMsg = err?.response?.data?.message;
+      setTokenError(Array.isArray(rawMsg) ? rawMsg.join(', ') : (rawMsg || err.message || 'Could not validate this access token.'));
+    } finally {
+      setIsConnectingToken(false);
     }
   };
 
@@ -520,6 +564,19 @@ export const MetaAssetsPage: React.FC = () => {
             <span className="font-mono text-[11px] bg-[#f1f5f9] text-[#334155] px-1.5 py-0.2 rounded-[4px] font-semibold border border-[#e2e8f0]">
               {connections.length}
             </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setTokenError('');
+              setTokenOwnerUserId(isUserAdmin ? 'ALL_ADS_MANAGERS' : (currentUser?.id || ''));
+              setIsTokenModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 text-xs font-medium text-[#0f172a] bg-white hover:bg-[#f8fafc] border border-[#e2e8f0] px-3 py-1.5 rounded-[5px] shadow-sm transition-all"
+            title="Connect Meta Business / System User Access Token directly"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#0064e0]" />
+            <span>Connect Access Token</span>
           </button>
 
           <button
@@ -1466,6 +1523,125 @@ export const MetaAssetsPage: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Connect Meta Access Token Modal */}
+      {isTokenModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConnectWithToken}
+            className="bg-white border border-[#e2e8f0] max-w-lg w-full rounded-lg shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#f1f5f9] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-md bg-blue-50 text-[#0064e0] border border-blue-100">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-[#0f172a]">Connect with Meta Access Token</h4>
+                  <p className="text-[11px] text-[#64748b]">
+                    Paste a System User or Graph API token to sync ad accounts and grant immediate access.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isConnectingToken && setIsTokenModalOpen(false)}
+                className="text-[#64748b] hover:text-[#0f172a] p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#0f172a]">
+                  Meta Access Token <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder="EAA..."
+                  className="w-full px-3 py-2 text-xs font-mono border border-[#cbd5e1] rounded-[5px] focus:outline-none focus:ring-2 focus:ring-[#0064e0]/20 focus:border-[#0064e0]"
+                />
+                <p className="text-[11px] text-[#64748b]">
+                  Needs <code className="font-mono text-[#334155]">ads_read</code> permission in Meta Business Settings. Stored server-side only and never exposed in API responses.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#0f172a]">
+                  Connection Label <span className="text-[#94a3b8] font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={tokenLabel}
+                  onChange={(e) => setTokenLabel(e.target.value)}
+                  placeholder="e.g. Agency BM Primary System User"
+                  className="w-full px-3 py-2 text-xs border border-[#cbd5e1] rounded-[5px] focus:outline-none focus:ring-2 focus:ring-[#0064e0]/20 focus:border-[#0064e0]"
+                />
+              </div>
+
+              {isUserAdmin && teamMembers.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#0f172a]">
+                    Grant Access To Team Member
+                  </label>
+                  <select
+                    value={tokenOwnerUserId}
+                    onChange={(e) => setTokenOwnerUserId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-[#cbd5e1] rounded-[5px] bg-white focus:outline-none focus:ring-2 focus:ring-[#0064e0]/20 focus:border-[#0064e0]"
+                  >
+                    <option value="ALL_ADS_MANAGERS">All Admins &amp; Active Ads Managers</option>
+                    {teamMembers
+                      .filter((m) => m.status === 'ACTIVE' && m.role !== 'CLIENT')
+                      .map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.name} ({member.role.replace('_', ' ')}) + Admins
+                        </option>
+                      ))}
+                  </select>
+                  <p className="text-[11px] text-[#64748b]">
+                    Choose whether all active Ads Managers or one specific manager gets immediate access (Admins always have org-wide access).
+                  </p>
+                </div>
+              )}
+
+              {!isUserAdmin && (
+                <div className="p-2.5 rounded-[5px] bg-blue-50/70 border border-blue-100 text-[11px] text-[#1e40af]">
+                  All ad accounts synced from this token will immediately be accessible to your account (and workspace Admins).
+                </div>
+              )}
+
+              {tokenError && (
+                <div className="p-2.5 rounded-[5px] bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                  {tokenError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-[#f8fafc] border-t border-[#f1f5f9] flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isConnectingToken}
+                onClick={() => setIsTokenModalOpen(false)}
+                className="px-3.5 py-1.5 text-xs font-medium text-[#475569] bg-white hover:bg-[#f1f5f9] border border-[#cbd5e1] rounded-[5px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isConnectingToken}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#0064e0] hover:bg-[#0052b8] rounded-[5px] disabled:opacity-50"
+              >
+                {isConnectingToken ? 'Verifying & Syncing...' : 'Verify & Connect Token'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

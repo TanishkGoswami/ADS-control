@@ -461,6 +461,13 @@ export const exchangeMetaOAuthCodeApi = async (code: string, redirectUri?: strin
   return res.data;
 };
 
+export const connectMetaWithTokenApi = async (payload: { accessToken: string; label?: string; userId?: string; grantAllAdsManagers?: boolean }) => {
+  SWRCache.invalidate('meta');
+  SWRCache.invalidate('dashboard');
+  const res = await apiClient.post('/meta/connections/token', payload);
+  return res.data;
+};
+
 export const disconnectMetaConnectionApi = async (connectionId: string, userId?: string) => {
   SWRCache.invalidate('meta');
   SWRCache.invalidate('dashboard');

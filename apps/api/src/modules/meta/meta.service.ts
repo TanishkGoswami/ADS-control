@@ -394,9 +394,22 @@ export class MetaService {
             fetch(`${this.baseUrl}/me/adaccounts?fields=id,name,account_status,disable_reason,currency,balance,amount_spent,spend_cap,is_prepay_account,funding_source_details,timezone_name,business&limit=150&access_token=${token}`).then(r => r.json()).catch(() => ({ data: [] }))
           ]);
 
-          let businesses: any[] = bizRes?.data || [];
+          const adAccountsData: any[] = adAccountsRes?.data || [];
+          let businesses: any[] = Array.isArray(bizRes?.data) ? [...bizRes.data] : [];
+          // Also discover Business Portfolios embedded on ad accounts (works even when System User tokens lack business_management for /me/businesses)
+          const seenBizIds = new Set(businesses.map((b) => String(b.id)));
+          for (const acc of adAccountsData) {
+            if (acc?.business?.id && !seenBizIds.has(String(acc.business.id))) {
+              seenBizIds.add(String(acc.business.id));
+              businesses.push({ id: String(acc.business.id), name: acc.business.name || `Business ${acc.business.id}` });
+            }
+          }
           if (businesses.length === 0 && process.env.META_BUSINESS_ID) {
             businesses = [{ id: process.env.META_BUSINESS_ID, name: 'Getaipilot' }];
+          }
+          // Fallback: if token has personal/assigned ad accounts with no business object, bind them to a portfolio owned by THIS active connection
+          if (businesses.length === 0 && adAccountsData.length > 0) {
+            businesses = [{ id: `conn_${connection.id}`, name: connection.internalName || 'Meta Ad Accounts' }];
           }
 
           totalPortfoliosCount += businesses.length;
@@ -407,6 +420,12 @@ export class MetaService {
             businesses.map(async (b) => {
               const existing = portfolioByMetaId.get(b.id);
               if (existing) {
+                if (existing.metaConnectionId !== connection.id) {
+                  await this.prisma.businessPortfolio.update({
+                    where: { id: existing.id },
+                    data: { metaConnectionId: connection.id, status: 'ACTIVE' }
+                  }).catch(() => {});
+                }
                 connPortfolioMap.set(b.id, existing.id);
               } else {
                 const created = await this.prisma.businessPortfolio.create({
@@ -425,7 +444,6 @@ export class MetaService {
           );
 
           const primaryPortfolioId = connPortfolioMap.values().next().value || existingPortfolios[0]?.id || null;
-          const adAccountsData: any[] = adAccountsRes?.data || [];
           totalAccountsCount += adAccountsData.length;
 
           const toCreate: any[] = [];
@@ -727,6 +745,185 @@ export class MetaService {
       user: { id: fbUserId, name: fbUserName },
       connectionId: connection.id,
       message: 'Facebook Connected Successfully. Assets synchronizing in real time.'
+    };
+  }
+
+  /**
+   * Connect Meta assets directly using a validated Meta System User or Graph API Access Token.
+   * Grants access immediately to ownerUserId (and organization Admins) and syncs all accessible ad accounts.
+   */
+  async connectWithAccessToken(
+    organizationId: string | undefined,
+    ownerUserId: string,
+    rawAccessToken: string,
+    customLabel?: string,
+    grantAllAdsManagers = false
+  ) {
+    const orgId = await this.prisma.resolveOrgId(organizationId);
+    const cleanToken = typeof rawAccessToken === 'string' ? rawAccessToken.trim() : '';
+    if (!cleanToken || cleanToken.length < 20 || cleanToken.length > 1024 || /\s/.test(cleanToken)) {
+      throw new BadRequestException('Please provide a valid Meta Access Token without spaces or line breaks.');
+    }
+
+    const ownerUser = await this.prisma.userProfile.findFirst({
+      where: {
+        id: ownerUserId,
+        organizationId: orgId,
+        status: 'ACTIVE',
+        role: { in: ['ADMIN', 'ADS_MANAGER', 'FINANCE'] }
+      },
+      select: { id: true, name: true, email: true, role: true }
+    });
+    if (!ownerUser) {
+      throw new BadRequestException('Assigned user not found or is not an active workspace member.');
+    }
+
+    const apiVersion = process.env.META_GRAPH_API_VERSION || 'v22.0';
+    const headers = { Authorization: `Bearer ${cleanToken}` };
+
+    // 1. Validate token identity against Meta Graph API (never pass token in URL)
+    let meJson: any;
+    try {
+      const meRes = await fetch(`https://graph.facebook.com/${apiVersion}/me?fields=id,name`, { headers });
+      meJson = await meRes.json();
+      if (!meRes.ok || meJson?.error || !meJson?.id) {
+        const metaMsg = meJson?.error?.message || 'Invalid or expired Meta Access Token';
+        throw new BadRequestException(`Meta rejected this access token: ${metaMsg}`);
+      }
+    } catch (err: any) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException('Could not reach Meta Graph API to verify this access token. Please try again.');
+    }
+
+    // 2. Verify token actually has permission to read ad accounts (prevents saving empty-scope tokens)
+    let tokenMetaAccountIds: string[] = [];
+    try {
+      const accRes = await fetch(`https://graph.facebook.com/${apiVersion}/me/adaccounts?fields=id,name&limit=200`, { headers });
+      const accJson = await accRes.json();
+      if (!accRes.ok || accJson?.error) {
+        const metaMsg = accJson?.error?.message || 'Token is missing ads_read / business_management permission';
+        throw new BadRequestException(`Access token cannot read Meta Ad Accounts: ${metaMsg}`);
+      }
+      tokenMetaAccountIds = Array.isArray(accJson?.data)
+        ? accJson.data.map((a: any) => String(a?.id || '')).filter(Boolean)
+        : [];
+    } catch (err: any) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException('Could not verify ad account permissions for this access token.');
+    }
+
+    const metaActorId = String(meJson.id);
+    const metaActorName = String(meJson.name || 'Meta System User').trim();
+    const externalContextId = `token:${metaActorId}`;
+    const labelClean = customLabel?.trim().slice(0, 100);
+    const internalName = labelClean || `${metaActorName} (Access Token)`;
+
+    // 3. Upsert MetaConnection for this token identity without overwriting personal OAuth connections
+    const existing = await this.prisma.metaConnection.findFirst({
+      where: {
+        organizationId: orgId,
+        externalContextId,
+        userId: ownerUser.id
+      },
+      orderBy: { updatedAt: 'desc' }
+    });
+
+    const connection = existing
+      ? await this.prisma.metaConnection.update({
+          where: { id: existing.id },
+          data: {
+            internalName,
+            tokenSecretReference: cleanToken,
+            connectionStatus: 'CONNECTED',
+            userId: ownerUser.id,
+            lastSuccessfulSyncAt: new Date()
+          },
+          omit: { tokenSecretReference: true }
+        })
+      : await this.prisma.metaConnection.create({
+          data: {
+            organizationId: orgId,
+            userId: ownerUser.id,
+            internalName,
+            externalContextId,
+            tokenSecretReference: cleanToken,
+            connectionStatus: 'CONNECTED',
+            lastSuccessfulSyncAt: new Date()
+          },
+          omit: { tokenSecretReference: true }
+        });
+
+    // 4. Synchronize all accessible Business Portfolios & Ad Accounts immediately
+    let syncedAccountsCount = tokenMetaAccountIds.length;
+    try {
+      const syncResult = await this.syncMetaAssets(orgId, ownerUser.id, connection.id);
+      if (typeof syncResult?.adAccountsCount === 'number') {
+        syncedAccountsCount = syncResult.adAccountsCount;
+      }
+      // Explicitly bind UserAdAccountAccess for all accounts accessible via this token (even if already synced under another connection)
+      const syncedAccounts = await this.prisma.adAccount.findMany({
+        where: {
+          organizationId: orgId,
+          OR: [
+            { businessPortfolio: { metaConnectionId: connection.id } },
+            ...(tokenMetaAccountIds.length > 0 ? [{ metaAdAccountId: { in: tokenMetaAccountIds } }] : [])
+          ]
+        },
+        select: { id: true }
+      });
+
+      const targetUserIds = new Set<string>([ownerUser.id]);
+      if (grantAllAdsManagers) {
+        const managers = await this.prisma.userProfile.findMany({
+          where: { organizationId: orgId, status: 'ACTIVE', role: 'ADS_MANAGER' },
+          select: { id: true }
+        });
+        for (const manager of managers) targetUserIds.add(manager.id);
+      }
+
+      if (syncedAccounts.length > 0) {
+        const accessRows = Array.from(targetUserIds).flatMap((uid) =>
+          syncedAccounts.map((acc) => ({
+            organizationId: orgId,
+            userId: uid,
+            adAccountId: acc.id,
+            accessRole: uid === ownerUser.id ? 'OWNER' : 'MANAGER'
+          }))
+        );
+        await this.prisma.userAdAccountAccess.createMany({
+          data: accessRows,
+          skipDuplicates: true
+        }).catch(() => {});
+        syncedAccountsCount = syncedAccounts.length;
+      }
+    } catch (syncErr: any) {
+      this.logger.warn(`Initial sync warning for token connection ${connection.id}: ${syncErr?.message || syncErr}`);
+    }
+
+    await Promise.all([
+      this.cache.delPattern('meta:*'),
+      this.cache.delPattern('meta-funding:*'),
+      this.cache.delPattern('clients:*'),
+      this.cache.delPattern('reports:*'),
+      this.cache.delPattern('users:*')
+    ]);
+
+    this.realtime.broadcast('META_ASSETS_UPDATED', { organizationId: orgId, userId: ownerUser.id, timestamp: Date.now() });
+    this.realtime.broadcast('USERS_UPDATED', { organizationId: orgId, userId: ownerUser.id, timestamp: Date.now() });
+
+    return {
+      success: true,
+      connectionId: connection.id,
+      name: connection.internalName,
+      metaActor: { id: metaActorId, name: metaActorName },
+      assignedUser: { id: ownerUser.id, name: ownerUser.name, role: ownerUser.role },
+      syncedAccountsCount,
+      message:
+        syncedAccountsCount > 0
+          ? grantAllAdsManagers
+            ? `Connected "${connection.internalName}" and synced ${syncedAccountsCount} ad account(s) for Admins and all active Ads Managers.`
+            : `Connected "${connection.internalName}" and synced ${syncedAccountsCount} ad account(s) for ${ownerUser.name} and workspace Admins.`
+          : `Connected "${connection.internalName}" for ${ownerUser.name}. No ad accounts are assigned to this token yet in Meta Business Settings.`
     };
   }
 
