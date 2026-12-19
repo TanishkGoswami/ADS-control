@@ -4,40 +4,21 @@ interface SWREntry<T> {
 }
 
 const memoryCache = new Map<string, SWREntry<any>>();
+const inFlightRequests = new Map<string, Promise<any>>();
 
 export class SWRCache {
-  private static TTL_DEFAULT_MS = 60 * 1000; // 1 minute fresh TTL
+  private static TTL_DEFAULT_MS = 30 * 1000; // 30s in-memory fresh TTL
 
   static get<T>(key: string): T | null {
-    // 1. Check memory cache first (<0.1ms)
     const mem = memoryCache.get(key);
-    if (mem) return mem.data as T;
-
-    // 2. Check localStorage
-    try {
-      const raw = localStorage.getItem(`swr:${key}`);
-      if (raw) {
-        const parsed: SWREntry<T> = JSON.parse(raw);
-        memoryCache.set(key, parsed);
-        return parsed.data;
-      }
-    } catch {
-      // Ignore
-    }
-    return null;
+    return mem ? (mem.data as T) : null;
   }
 
   static set<T>(key: string, data: T) {
-    const entry: SWREntry<T> = {
+    memoryCache.set(key, {
       data,
       timestamp: Date.now()
-    };
-    memoryCache.set(key, entry);
-    try {
-      localStorage.setItem(`swr:${key}`, JSON.stringify(entry));
-    } catch {
-      // Ignore quota exceeded
-    }
+    });
   }
 
   static invalidate(keyPrefix: string) {
@@ -46,6 +27,12 @@ export class SWRCache {
         memoryCache.delete(k);
       }
     }
+    for (const k of inFlightRequests.keys()) {
+      if (k.startsWith(keyPrefix)) {
+        inFlightRequests.delete(k);
+      }
+    }
+    // Clean up any legacy localStorage swr:* snapshots from older builds
     try {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
@@ -54,13 +41,13 @@ export class SWRCache {
         }
       }
     } catch {
-      // Ignore
+      // Ignore storage access errors
     }
   }
 
   /**
-   * Stale-While-Revalidate execution:
-   * Returns cached data immediately if available, triggers background fetch to update cache.
+   * Fresh-first in-memory cache with in-flight request coalescing.
+   * Never serves stale localStorage snapshots ahead of live DB responses.
    */
   static async fetch<T>(
     key: string,
@@ -75,35 +62,36 @@ export class SWRCache {
     const cachedEntry = memoryCache.get(key);
     const now = Date.now();
 
-    // If fresh and not forcing refresh, return immediately
     if (!forceRefresh && cachedEntry && now - cachedEntry.timestamp < ttl) {
       return cachedEntry.data as T;
     }
 
-    const cachedData = this.get<T>(key);
+    if (!forceRefresh && inFlightRequests.has(key)) {
+      return inFlightRequests.get(key) as Promise<T>;
+    }
 
-    // Background fetch promise
-    const fetchPromise = (async () => {
+    const requestPromise: Promise<T> = (async () => {
       try {
         const fresh = await fetcher();
         this.set(key, fresh);
-        if (onRevalidated && cachedData !== null) {
+        if (onRevalidated && cachedEntry) {
           onRevalidated(fresh);
         }
         return fresh;
       } catch (err) {
-        if (cachedData !== null) return cachedData;
+        if (cachedEntry) {
+          return cachedEntry.data as T;
+        }
         throw err;
       }
     })();
 
-    // If stale data is available and not forcing refresh, return stale data immediately and let fetchPromise run in background
-    if (!forceRefresh && cachedData !== null) {
-      void fetchPromise;
-      return cachedData;
-    }
-
-    // Otherwise wait for network
-    return fetchPromise;
+    inFlightRequests.set(key, requestPromise);
+    requestPromise.finally(() => {
+      if (inFlightRequests.get(key) === requestPromise) {
+        inFlightRequests.delete(key);
+      }
+    });
+    return requestPromise;
   }
 }

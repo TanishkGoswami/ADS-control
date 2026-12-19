@@ -29,8 +29,13 @@ export class ClientPortalController {
   @Get('overview')
   @Header('Cache-Control', 'no-store')
   @SetMetadata('auth:client-allowed', true)
-  overview(@CurrentActor() actor: AuthPrincipal, @Query('days') days?: string) {
-    return this.portal.overview(actor, days);
+  overview(
+    @CurrentActor() actor: AuthPrincipal,
+    @Query('days') days?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string
+  ) {
+    return this.portal.overview(actor, days, from, to);
   }
 
   @Get('clients/:id')

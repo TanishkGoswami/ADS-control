@@ -12,7 +12,15 @@ const MAX_CAMPAIGNS = 20;
 const accountInclude = { businessPortfolio: { include: { metaConnection: true } } } as const;
 type Account = Prisma.AdAccountGetPayload<{ include: typeof accountInclude }>;
 type GraphPage<T> = { data: T[]; paging?: { next?: string; cursors?: { after?: string } } };
-type GraphCampaign = { id: string; name: string; account_id: string; effective_status: string };
+type GraphCampaign = {
+  id: string;
+  name: string;
+  account_id: string;
+  effective_status: string;
+  daily_budget?: string;
+  lifetime_budget?: string;
+  budget_remaining?: string;
+};
 type DailySpend = { date: string; spend: number };
 type CampaignTotals = {
   spend: number; impressions: number; linkClicks: number; reach: number | null;
@@ -22,6 +30,9 @@ type CampaignReport = {
   name: string; status: string | null; checkedAt: string | null; daily: DailySpend[]; totals: CampaignTotals | null;
   reporting: 'available' | 'empty' | 'unavailable';
   hasDisapprovedAd: boolean;
+  dailyBudgetMinor?: string | null;
+  lifetimeBudgetMinor?: string | null;
+  budgetRemainingMinor?: string | null;
 };
 type Insight = {
   date_start: string;
@@ -184,9 +195,12 @@ export class ClientPortalService {
     });
   }
 
-  async overview(actor: AuthPrincipal, days = '7') {
+  async overview(actor: AuthPrincipal, days = '7', from?: string, to?: string) {
     if (actor.role !== 'CLIENT' || actor.sessionKind !== 'WEB') throw new ForbiddenException('Client login required');
-    if (!['7', '30'].includes(days)) throw new BadRequestException('Choose a 7-day or 30-day date range');
+    const customRange = this.parseCustomRange(from, to);
+    if (!customRange && !['7', '30'].includes(days)) {
+      throw new BadRequestException('Choose a 7-day, 30-day, or valid custom date range');
+    }
 
     const profile = await this.prisma.userProfile.findFirst({
       where: { id: actor.userId, organizationId: actor.organizationId, role: 'CLIENT', status: 'ACTIVE' },
@@ -195,6 +209,7 @@ export class ClientPortalService {
     const client = await this.prisma.client.findFirst({
       where: { id: profile?.clientId ?? '', organizationId: actor.organizationId, status: 'ACTIVE' },
       select: {
+        id: true,
         name: true,
         wallet: { select: { balanceMinor: true, currencyCode: true } },
         portalCampaigns: {
@@ -206,16 +221,29 @@ export class ClientPortalService {
     });
     if (!client) throw new NotFoundException('Client portal not found');
 
+    const defaultRange = customRange ?? this.dateRange(client.portalCampaigns[0]?.adAccount.timezoneName || 'Asia/Kolkata', Number(days));
+    const paymentsInRange = await this.prisma.clientPayment.aggregate({
+      where: {
+        organizationId: actor.organizationId,
+        clientId: client.id,
+        paymentDate: {
+          gte: new Date(`${defaultRange.since}T00:00:00.000Z`),
+          lte: new Date(`${defaultRange.until}T23:59:59.999Z`)
+        }
+      },
+      _sum: { adsFundMinor: true }
+    });
+
     const campaigns: (CampaignReport & { id: string; currency: string })[] = [];
     for (let i = 0; i < client.portalCampaigns.length; i += 4) {
       const batch = client.portalCampaigns.slice(i, i + 4);
       campaigns.push(...await Promise.all(batch.map(async (grant) => {
         const account = grant.adAccount;
         const identity = { id: grant.id, name: grant.name, currency: account.currencyCode };
-        const range = this.dateRange(account.timezoneName, Number(days));
+        const range = customRange ?? this.dateRange(account.timezoneName, Number(days));
         try {
           const report = await this.cache.wrap(
-            `client-portal:report:v2:${grant.id}:${range.since}:${range.until}`,
+            `client-portal:report:v3:${grant.id}:${range.since}:${range.until}`,
             () => this.campaignReport(account, grant.metaCampaignId, range),
             300
           );
@@ -226,7 +254,33 @@ export class ClientPortalService {
         }
       })));
     }
-    return { clientName: client.name, wallet: client.wallet, campaigns };
+    return {
+      clientName: client.name,
+      range: { from: defaultRange.since, to: defaultRange.until },
+      fundsAddedInRangeMinor: (paymentsInRange._sum?.adsFundMinor ?? 0n).toString(),
+      wallet: client.wallet,
+      campaigns
+    };
+  }
+
+  private parseCustomRange(from?: string, to?: string): { since: string; until: string } | null {
+    const since = from?.trim();
+    const until = to?.trim();
+    if (!since && !until) return null;
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+    if (!since || !until || !isoDate.test(since) || !isoDate.test(until)) {
+      throw new BadRequestException('Both from and to dates must use YYYY-MM-DD format');
+    }
+    const startMs = Date.parse(`${since}T00:00:00Z`);
+    const endMs = Date.parse(`${until}T00:00:00Z`);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs > endMs) {
+      throw new BadRequestException('Start date must be on or before end date');
+    }
+    const daySpan = Math.floor((endMs - startMs) / (24 * 60 * 60 * 1000)) + 1;
+    if (daySpan > 366) {
+      throw new BadRequestException('Custom date range cannot exceed 366 days');
+    }
+    return { since, until };
   }
 
   private dateRange(timezone: string, days: number) {
@@ -244,7 +298,7 @@ export class ClientPortalService {
 
   private async campaignReport(account: Account, id: string, range: { since: string; until: string }): Promise<CampaignReport> {
     const campaign = await this.campaign(account, id);
-    const params = { fields: reportFields, time_range: JSON.stringify(range), limit: '100' };
+    const params = { fields: reportFields, time_range: JSON.stringify(range), limit: '400' };
     const [dailyResult, rangeResult, adsResult] = await Promise.allSettled([
       this.insights(account, id, { ...params, time_increment: '1' }),
       this.insights(account, id, params),
@@ -253,7 +307,12 @@ export class ClientPortalService {
       })
     ]);
     const identity = {
-      name: campaign.name, status: campaign.effective_status, checkedAt: new Date().toISOString(),
+      name: campaign.name,
+      status: campaign.effective_status,
+      checkedAt: new Date().toISOString(),
+      dailyBudgetMinor: campaign.daily_budget ?? null,
+      lifetimeBudgetMinor: campaign.lifetime_budget ?? null,
+      budgetRemainingMinor: campaign.budget_remaining ?? null,
       hasDisapprovedAd: adsResult.status === 'fulfilled' && !!adsResult.value?.data?.some((ad) => ad.effective_status === 'DISAPPROVED')
     };
     if (dailyResult.status === 'rejected' || rangeResult.status === 'rejected') {
@@ -299,7 +358,9 @@ export class ClientPortalService {
   }
 
   private async campaign(account: Account, id: string) {
-    const campaign = await this.graph<GraphCampaign>(account, id, { fields: 'id,name,account_id,effective_status' });
+    const campaign = await this.graph<GraphCampaign>(account, id, {
+      fields: 'id,name,account_id,effective_status,daily_budget,lifetime_budget,budget_remaining'
+    });
     if (campaign?.id !== id || String(campaign.account_id) !== account.metaAdAccountId.replace(/^act_/, '')) {
       throw new BadRequestException('Campaign does not belong to the selected ad account');
     }

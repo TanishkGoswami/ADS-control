@@ -25,14 +25,18 @@ import {
   AlertCircle,
   CheckCircle2,
   Info,
-  ArrowUpDown
+  ArrowUpDown,
+  KeyRound,
+  BarChart3
 } from 'lucide-react';
+import { CampaignSpendModal } from './CampaignSpendModal';
 import {
   fetchMetaAdAccounts,
   triggerMetaSyncApi,
   handleAdAccountRestrictionApi,
   fetchMetaOAuthUrlApi,
   fetchMetaConnectionsApi,
+  connectMetaWithTokenApi,
   disconnectMetaConnectionApi,
   deleteMetaConnectionApi,
   fetchUsersApi,
@@ -57,9 +61,17 @@ export const MetaAssetsPage: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lockingId, setLockingId] = useState<string | null>(null);
   const [isConnectionsModalOpen, setIsConnectionsModalOpen] = useState<boolean>(false);
+  const [isProfilesDropdownOpen, setIsProfilesDropdownOpen] = useState<boolean>(false);
+  const [campaignModalAccountId, setCampaignModalAccountId] = useState<string | null>(null);
+  const [isTokenModalOpen, setIsTokenModalOpen] = useState<boolean>(false);
+  const [tokenInput, setTokenInput] = useState<string>('');
+  const [tokenLabel, setTokenLabel] = useState<string>('');
+  const [tokenOwnerUserId, setTokenOwnerUserId] = useState<string>('');
+  const [isConnectingToken, setIsConnectingToken] = useState<boolean>(false);
+  const [tokenError, setTokenError] = useState<string>('');
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [connSearch, setConnSearch] = useState('');
-  const [connFilter, setConnFilter] = useState<'ALL' | 'ACTIVE' | 'DISCONNECTED'>('ALL');
+  const [connFilter, setConnFilter] = useState<'ALL' | 'ACTIVE' | 'DISCONNECTED'>('ACTIVE');
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -176,6 +188,42 @@ export const MetaAssetsPage: React.FC = () => {
         message: err?.response?.data?.message || err.message,
         type: 'error'
       });
+    }
+  };
+
+  const handleConnectWithToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = tokenInput.trim();
+    if (!trimmed) {
+      setTokenError('Please paste a valid Meta Access Token.');
+      return;
+    }
+    setIsConnectingToken(true);
+    setTokenError('');
+    try {
+      const grantAll = isUserAdmin && tokenOwnerUserId === 'ALL_ADS_MANAGERS';
+      const result = await connectMetaWithTokenApi({
+        accessToken: trimmed,
+        ...(tokenLabel.trim() ? { label: tokenLabel.trim() } : {}),
+        ...(isUserAdmin && tokenOwnerUserId && !grantAll ? { userId: tokenOwnerUserId } : {}),
+        ...(grantAll ? { grantAllAdsManagers: true } : {})
+      });
+      setIsTokenModalOpen(false);
+      setTokenInput('');
+      setTokenLabel('');
+      setTokenOwnerUserId('');
+      await loadData(true);
+      setNotification({
+        isOpen: true,
+        title: 'Meta Access Token Connected',
+        message: result?.message || 'Meta assets connected and synchronized.',
+        type: 'success'
+      });
+    } catch (err: any) {
+      const rawMsg = err?.response?.data?.message;
+      setTokenError(Array.isArray(rawMsg) ? rawMsg.join(', ') : (rawMsg || err.message || 'Could not validate this access token.'));
+    } finally {
+      setIsConnectingToken(false);
     }
   };
 
@@ -419,23 +467,34 @@ export const MetaAssetsPage: React.FC = () => {
     0
   );
 
-  const totalConnProfiles = connections.length;
+  const activeConnProfiles = useMemo(
+    () => connections.filter((c) => c.connectionStatus === 'CONNECTED').length,
+    [connections]
+  );
+  const disconnectedConnProfiles = connections.length - activeConnProfiles;
 
   const filteredConnections = useMemo(() => {
     const term = connSearch.trim().toLowerCase();
-    return connections.filter((conn) => {
-      const matchesTerm =
-        !term ||
-        conn.internalName?.toLowerCase().includes(term) ||
-        conn.externalContextId?.toLowerCase().includes(term) ||
-        conn.user?.name?.toLowerCase().includes(term) ||
-        conn.businessPortfolios?.some((bp: any) => bp.name?.toLowerCase().includes(term));
-      const matchesFilter =
-        connFilter === 'ALL' ||
-        (connFilter === 'ACTIVE' && conn.connectionStatus === 'CONNECTED') ||
-        (connFilter === 'DISCONNECTED' && conn.connectionStatus !== 'CONNECTED');
-      return matchesTerm && matchesFilter;
-    });
+    return connections
+      .filter((conn) => {
+        const matchesTerm =
+          !term ||
+          conn.internalName?.toLowerCase().includes(term) ||
+          conn.externalContextId?.toLowerCase().includes(term) ||
+          conn.user?.name?.toLowerCase().includes(term) ||
+          conn.businessPortfolios?.some((bp: any) => bp.name?.toLowerCase().includes(term));
+        const matchesFilter =
+          connFilter === 'ALL' ||
+          (connFilter === 'ACTIVE' && conn.connectionStatus === 'CONNECTED') ||
+          (connFilter === 'DISCONNECTED' && conn.connectionStatus !== 'CONNECTED');
+        return matchesTerm && matchesFilter;
+      })
+      .sort((a, b) => {
+        const aActive = a.connectionStatus === 'CONNECTED' ? 1 : 0;
+        const bActive = b.connectionStatus === 'CONNECTED' ? 1 : 0;
+        if (aActive !== bActive) return bActive - aActive;
+        return 0;
+      });
   }, [connections, connSearch, connFilter]);
 
   const totalConnPortfolios = useMemo(() => {
@@ -501,6 +560,16 @@ export const MetaAssetsPage: React.FC = () => {
           )}
 
           <button
+            onClick={() => setCampaignModalAccountId(adAccounts[0]?.id || '')}
+            disabled={adAccounts.length === 0}
+            className="flex items-center gap-1.5 text-xs font-medium text-[#0f172a] bg-white hover:bg-[#f8fafc] border border-[#e2e8f0] px-3 py-1.5 rounded-[5px] shadow-sm transition-all disabled:opacity-50"
+            title="Inspect live Meta campaign spend, budget, and account funds by custom date range"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-[#0064e0]" />
+            <span>Campaign Spend</span>
+          </button>
+
+          <button
             onClick={handleExportCSV}
             disabled={adAccounts.length === 0}
             className="flex items-center gap-1.5 text-xs font-medium text-[#475569] bg-white hover:bg-[#f8fafc] border border-[#e2e8f0] px-3 py-1.5 rounded-[5px] shadow-sm transition-all"
@@ -523,6 +592,19 @@ export const MetaAssetsPage: React.FC = () => {
           </button>
 
           <button
+            onClick={() => {
+              setTokenError('');
+              setTokenOwnerUserId(isUserAdmin ? 'ALL_ADS_MANAGERS' : (currentUser?.id || ''));
+              setIsTokenModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 text-xs font-medium text-[#0f172a] bg-white hover:bg-[#f8fafc] border border-[#e2e8f0] px-3 py-1.5 rounded-[5px] shadow-sm transition-all"
+            title="Connect Meta Business / System User Access Token directly"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#0064e0]" />
+            <span>Connect Access Token</span>
+          </button>
+
+          <button
             onClick={handleConnectFacebook}
             className="flex items-center gap-1.5 text-xs font-medium text-[#0064e0] bg-blue-50/70 hover:bg-blue-100/80 border border-blue-200/70 px-3 py-1.5 rounded-[5px] shadow-sm transition-all"
             title="Allow media buyers or clients to connect their Facebook account"
@@ -542,49 +624,92 @@ export const MetaAssetsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Connected Facebook Profiles Quick Strip */}
-      {connections.length > 0 && (
-        <div className="py-2.5 px-3 bg-white rounded-[5px] border border-[#eaedf1] flex items-center justify-between gap-2.5 flex-wrap text-xs shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-[#64748b] font-medium">
-              Connected Profiles ({connections.length}):
-            </span>
-            {connections.map((conn) => {
-              const isConnected = conn.connectionStatus === 'CONNECTED';
-              return (
-                <div
-                  key={conn.id}
-                  className="inline-flex items-center gap-2 px-2.5 py-1 bg-[#f8fafc] border border-[#eaedf1] rounded-[5px] text-[11px] text-[#0f172a]"
-                >
-                  <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500 ring-2 ring-emerald-100' : 'bg-slate-400'}`} />
-                  <span className="font-semibold">{conn.internalName}</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-[4px] font-medium ${
-                    isConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
-                  }`}>
-                    {isConnected ? 'Active' : 'Disconnected'}
-                  </span>
-                  <button
-                    onClick={() => handleDisconnectConnection(conn.id, conn.internalName)}
-                    disabled={disconnectingId === conn.id}
-                    className="text-[#94a3b8] hover:text-rose-600 ml-0.5 p-0.5 rounded transition-colors"
-                    title="Disconnect this Facebook account"
-                  >
-                    <Unlink className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+      {/* Connected Facebook Profiles Collapsible Dropdown */}
+      {connections.length > 0 && (() => {
+        const activeConns = connections.filter((c) => c.connectionStatus === 'CONNECTED').length;
+        const disconnectedConns = connections.length - activeConns;
 
-          <button
-            onClick={() => setIsConnectionsModalOpen(true)}
-            className="text-xs font-semibold text-[#0064e0] hover:text-[#0052b8] flex items-center gap-1 transition-colors"
-          >
-            <span>Manage All ({connections.length})</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+        return (
+          <div className="bg-white rounded-[5px] border border-[#eaedf1] shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden text-xs">
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => setIsProfilesDropdownOpen((prev) => !prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsProfilesDropdownOpen((prev) => !prev);
+                }
+              }}
+              aria-expanded={isProfilesDropdownOpen}
+              className="w-full py-2.5 px-3 flex items-center justify-between gap-2.5 hover:bg-[#f8fafc] transition-colors cursor-pointer select-none"
+            >
+              <div className="flex items-center gap-2 flex-wrap">
+                {isProfilesDropdownOpen ? (
+                  <ChevronDown className="w-4 h-4 text-[#64748b]" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-[#64748b]" />
+                )}
+                <span className="text-xs font-semibold text-[#0f172a]">
+                  Connected Profiles ({connections.length})
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2 py-0.5 rounded-[4px]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  {activeConns} Active
+                </span>
+                {disconnectedConns > 0 && (
+                  <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-[4px]">
+                    {disconnectedConns} Disconnected
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsConnectionsModalOpen(true);
+                }}
+                className="text-xs font-semibold text-[#0064e0] hover:text-[#0052b8] flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <span>Manage All ({connections.length})</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {isProfilesDropdownOpen && (
+              <div className="px-3 pb-3 pt-2 border-t border-[#f1f5f9] flex items-center gap-2 flex-wrap bg-[#fcfcfd]">
+                {connections.map((conn) => {
+                  const isConnected = conn.connectionStatus === 'CONNECTED';
+                  return (
+                    <div
+                      key={conn.id}
+                      className="inline-flex items-center gap-2 px-2.5 py-1 bg-white border border-[#eaedf1] rounded-[5px] text-[11px] text-[#0f172a]"
+                    >
+                      <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500 ring-2 ring-emerald-100' : 'bg-slate-400'}`} />
+                      <span className="font-semibold">{conn.internalName}</span>
+                      <span className={`text-[10px] px-1.5 py-0.2 rounded-[4px] font-medium ${
+                        isConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        {isConnected ? 'Active' : 'Disconnected'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDisconnectConnection(conn.id, conn.internalName)}
+                        disabled={disconnectingId === conn.id}
+                        className="text-[#94a3b8] hover:text-rose-600 ml-0.5 p-0.5 rounded transition-colors cursor-pointer"
+                        title="Disconnect this Facebook account"
+                      >
+                        <Unlink className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Meta Connection Master Card */}
       <div className="rounded-[5px] bg-white border border-[#eaedf1] shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden">
@@ -842,6 +967,14 @@ export const MetaAssetsPage: React.FC = () => {
                                 <span>{isLocking ? 'Locking...' : 'Protect Balance'}</span>
                               </button>
                             )}
+                            <button
+                              onClick={() => setCampaignModalAccountId(account.id)}
+                              className="text-xs text-[#334155] hover:text-[#0064e0] bg-[#f8fafc] hover:bg-blue-50 border border-[#e2e8f0] hover:border-blue-200 font-semibold px-2 py-1 rounded-[5px] inline-flex items-center gap-1 transition-all"
+                              title="View live campaign spend & funds for custom date range"
+                            >
+                              <BarChart3 className="w-3 h-3" />
+                              <span>Campaigns</span>
+                            </button>
                             <button
                               onClick={() => setExpandedAccounts((prev) => ({ ...prev, [account.id]: !prev[account.id] }))}
                               className="text-xs text-[#0064e0] hover:text-[#0052b8] hover:underline font-semibold px-2 py-1"
@@ -1151,31 +1284,28 @@ export const MetaAssetsPage: React.FC = () => {
         <div className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-[#eaedf1] max-w-3xl w-full rounded-[5px] shadow-2xl flex flex-col max-h-[88vh] overflow-hidden">
             {/* Modal Header */}
-            <div className="p-4 border-b border-[#eaedf1] flex items-center justify-between bg-white">
-              <div>
-                <h3 className="text-sm font-bold text-[#0f172a] flex items-center gap-2">
-                  <SlidersHorizontal className="w-4 h-4 text-[#0064e0]" />
-                  <span>Facebook Profile Connections ({connections.length})</span>
-                </h3>
-                <p className="text-xs text-[#64748b] mt-0.5">
-                  Manage all connected media buyer profiles, inspect business portfolios, and safely disconnect access.
-                </p>
-              </div>
+            <div className="px-4 py-3.5 border-b border-[#eaedf1] flex items-center justify-between bg-white">
+              <h3 className="text-sm font-bold text-[#0f172a] flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-[#0064e0]" />
+                <span>Facebook Profile Connections</span>
+              </h3>
               <button
+                type="button"
                 onClick={() => setIsConnectionsModalOpen(false)}
-                className="p-1.5 text-[#94a3b8] hover:text-[#0f172a] rounded-[5px] hover:bg-[#f1f5f9] transition-colors"
+                className="p-1.5 text-[#94a3b8] hover:text-[#0f172a] rounded-[5px] hover:bg-[#f1f5f9] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Summary Metrics & Search/Filter Toolbar (For Scaling to 10+ Accounts) */}
+            {/* Summary Metrics & Search/Filter Toolbar */}
             <div className="p-3.5 bg-[#f8fafc] border-b border-[#eaedf1] space-y-3">
               {/* Aggregate Metric Chips */}
               <div className="flex items-center gap-2.5 flex-wrap text-xs">
                 <div className="px-2.5 py-1 bg-white border border-[#eaedf1] rounded-[5px] shadow-sm flex items-center gap-1.5">
-                  <span className="text-[#64748b]">Connected Profiles:</span>
-                  <span className="font-bold text-[#0f172a]">{totalConnProfiles}</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className="text-[#64748b]">Active Profiles:</span>
+                  <span className="font-bold text-[#0f172a]">{activeConnProfiles}</span>
                 </div>
                 <div className="px-2.5 py-1 bg-white border border-[#eaedf1] rounded-[5px] shadow-sm flex items-center gap-1.5">
                   <span className="text-[#64748b]">Business Portfolios:</span>
@@ -1200,8 +1330,9 @@ export const MetaAssetsPage: React.FC = () => {
                   />
                   {connSearch && (
                     <button
+                      type="button"
                       onClick={() => setConnSearch('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-[#0f172a]"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94a3b8] hover:text-[#0f172a] cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1209,17 +1340,22 @@ export const MetaAssetsPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1 bg-white p-0.5 border border-[#e2e8f0] rounded-[5px]">
-                  {(['ALL', 'ACTIVE', 'DISCONNECTED'] as const).map((filter) => (
+                  {([
+                    { key: 'ACTIVE', label: `Active (${activeConnProfiles})` },
+                    { key: 'DISCONNECTED', label: `Disconnected (${disconnectedConnProfiles})` },
+                    { key: 'ALL', label: `All (${connections.length})` }
+                  ] as const).map((tab) => (
                     <button
-                      key={filter}
-                      onClick={() => setConnFilter(filter)}
-                      className={`px-2.5 py-1 text-[11px] font-medium rounded-[4px] transition-colors ${
-                        connFilter === filter
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setConnFilter(tab.key)}
+                      className={`px-2.5 py-1 text-[11px] font-medium rounded-[4px] transition-colors cursor-pointer ${
+                        connFilter === tab.key
                           ? 'bg-[#0064e0] text-white'
                           : 'text-[#64748b] hover:text-[#0f172a]'
                       }`}
                     >
-                      {filter === 'ALL' ? 'All' : filter === 'ACTIVE' ? 'Active' : 'Disconnected'}
+                      {tab.label}
                     </button>
                   ))}
                 </div>
@@ -1296,18 +1432,17 @@ export const MetaAssetsPage: React.FC = () => {
                             </button>
                           )}
 
-                          {isConnected ? (
+                          {isConnected && (
                             <button
+                              type="button"
                               onClick={() => handleDisconnectConnection(conn.id, conn.internalName)}
                               disabled={disconnectingId === conn.id}
-                              className="px-2.5 py-1 text-xs font-medium text-rose-600 bg-rose-50/70 border border-rose-200/70 hover:bg-rose-100 rounded-[5px] flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                              className="px-2.5 py-1 text-xs font-medium text-rose-600 bg-rose-50/70 border border-rose-200/70 hover:bg-rose-100 rounded-[5px] flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                               title="Disconnect this profile and revoke its account bindings"
                             >
                               <Unlink className="w-3.5 h-3.5" />
                               <span>{disconnectingId === conn.id ? 'Disconnecting...' : 'Disconnect'}</span>
                             </button>
-                          ) : (
-                            <span className="text-xs text-[#94a3b8] italic">Disconnected</span>
                           )}
 
                           {isUserAdmin && (
@@ -1468,6 +1603,132 @@ export const MetaAssetsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Connect Meta Access Token Modal */}
+      {isTokenModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConnectWithToken}
+            className="bg-white border border-[#e2e8f0] max-w-lg w-full rounded-lg shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#f1f5f9] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-md bg-blue-50 text-[#0064e0] border border-blue-100">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-[#0f172a]">Connect with Meta Access Token</h4>
+                  <p className="text-[11px] text-[#64748b]">
+                    Paste a System User or Graph API token to sync ad accounts and grant immediate access.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isConnectingToken && setIsTokenModalOpen(false)}
+                className="text-[#64748b] hover:text-[#0f172a] p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#0f172a]">
+                  Meta Access Token <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder="EAA..."
+                  className="w-full px-3 py-2 text-xs font-mono border border-[#cbd5e1] rounded-[5px] focus:outline-none focus:ring-2 focus:ring-[#0064e0]/20 focus:border-[#0064e0]"
+                />
+                <p className="text-[11px] text-[#64748b]">
+                  Needs <code className="font-mono text-[#334155]">ads_read</code> permission in Meta Business Settings. Stored server-side only and never exposed in API responses.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#0f172a]">
+                  Connection Label <span className="text-[#94a3b8] font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={tokenLabel}
+                  onChange={(e) => setTokenLabel(e.target.value)}
+                  placeholder="e.g. Agency BM Primary System User"
+                  className="w-full px-3 py-2 text-xs border border-[#cbd5e1] rounded-[5px] focus:outline-none focus:ring-2 focus:ring-[#0064e0]/20 focus:border-[#0064e0]"
+                />
+              </div>
+
+              {isUserAdmin && teamMembers.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#0f172a]">
+                    Grant Access To Team Member
+                  </label>
+                  <select
+                    value={tokenOwnerUserId}
+                    onChange={(e) => setTokenOwnerUserId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-[#cbd5e1] rounded-[5px] bg-white focus:outline-none focus:ring-2 focus:ring-[#0064e0]/20 focus:border-[#0064e0]"
+                  >
+                    <option value="ALL_ADS_MANAGERS">All Admins &amp; Active Ads Managers</option>
+                    {teamMembers
+                      .filter((m) => m.status === 'ACTIVE' && m.role !== 'CLIENT')
+                      .map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.name} ({member.role.replace('_', ' ')}) + Admins
+                        </option>
+                      ))}
+                  </select>
+                  <p className="text-[11px] text-[#64748b]">
+                    Choose whether all active Ads Managers or one specific manager gets immediate access (Admins always have org-wide access).
+                  </p>
+                </div>
+              )}
+
+              {!isUserAdmin && (
+                <div className="p-2.5 rounded-[5px] bg-blue-50/70 border border-blue-100 text-[11px] text-[#1e40af]">
+                  All ad accounts synced from this token will immediately be accessible to your account (and workspace Admins).
+                </div>
+              )}
+
+              {tokenError && (
+                <div className="p-2.5 rounded-[5px] bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                  {tokenError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-[#f8fafc] border-t border-[#f1f5f9] flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isConnectingToken}
+                onClick={() => setIsTokenModalOpen(false)}
+                className="px-3.5 py-1.5 text-xs font-medium text-[#475569] bg-white hover:bg-[#f1f5f9] border border-[#cbd5e1] rounded-[5px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isConnectingToken}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#0064e0] hover:bg-[#0052b8] rounded-[5px] disabled:opacity-50"
+              >
+                {isConnectingToken ? 'Verifying & Syncing...' : 'Verify & Connect Token'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <CampaignSpendModal
+        isOpen={campaignModalAccountId !== null}
+        onClose={() => setCampaignModalAccountId(null)}
+        adAccounts={adAccounts}
+        initialAccountId={campaignModalAccountId || undefined}
+      />
 
       {/* Ultra-Minimal Bottom-Right Progress Toast */}
       {syncProgress.isOpen && (

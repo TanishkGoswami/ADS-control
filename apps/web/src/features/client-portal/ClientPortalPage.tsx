@@ -6,6 +6,8 @@ import { useAuth } from '../auth/AuthContext';
 
 type Report = {
   clientName: string;
+  range?: { from: string; to: string };
+  fundsAddedInRangeMinor?: string;
   wallet: { currencyCode: string; balanceMinor: string } | null;
   campaigns: {
     id: string;
@@ -15,6 +17,9 @@ type Report = {
     reporting: 'available' | 'empty' | 'unavailable';
     hasDisapprovedAd: boolean;
     checkedAt: string | null;
+    dailyBudgetMinor?: string | null;
+    lifetimeBudgetMinor?: string | null;
+    budgetRemainingMinor?: string | null;
     daily: { date: string; spend: number }[];
     totals: {
       spend: number;
@@ -29,13 +34,28 @@ type Report = {
 const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const resultLabels = { leads: 'Leads', purchases: 'Purchases', conversations: 'Messaging conversations' };
 
+function isoOffset(daysAgo: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return d.toISOString().slice(0, 10);
+}
+
 export function ClientPortalPage() {
   const { user, logout } = useAuth();
-  const [days, setDays] = useState(7);
+  const [rangeMode, setRangeMode] = useState<'7' | '30' | 'custom'>('7');
+  const [customFrom, setCustomFrom] = useState(() => isoOffset(6));
+  const [customTo, setCustomTo] = useState(() => isoOffset(0));
   const [selectedCurrency, setSelectedCurrency] = useState('');
+  const [selectedCampaignId, setSelectedCampaignId] = useState('ALL');
+
+  const queryParams = rangeMode === 'custom'
+    ? { from: customFrom, to: customTo }
+    : { days: rangeMode };
+
   const report = useQuery({
-    queryKey: ['client-portal', user?.id, days],
-    queryFn: async ({ signal }) => (await apiClient.get<Report>('/client-portal/overview', { params: { days }, signal })).data,
+    queryKey: ['client-portal', user?.id, rangeMode, rangeMode === 'custom' ? customFrom : '', rangeMode === 'custom' ? customTo : ''],
+    queryFn: async ({ signal }) => (await apiClient.get<Report>('/client-portal/overview', { params: queryParams, signal })).data,
+    enabled: rangeMode !== 'custom' || (Boolean(customFrom) && Boolean(customTo) && customFrom <= customTo),
     staleTime: 0,
     gcTime: 0,
     retry: false
@@ -43,7 +63,11 @@ export function ClientPortalPage() {
   const data = report.data;
   const currencies = [...new Set(data?.campaigns.map((campaign) => campaign.currency))];
   const currency = currencies.includes(selectedCurrency) ? selectedCurrency : currencies[0];
-  const campaigns = data?.campaigns.filter((campaign) => campaign.currency === currency) ?? [];
+  const currencyCampaigns = data?.campaigns.filter((campaign) => campaign.currency === currency) ?? [];
+  const activeCampaignId = currencyCampaigns.some((c) => c.id === selectedCampaignId) ? selectedCampaignId : 'ALL';
+  const campaigns = activeCampaignId === 'ALL'
+    ? currencyCampaigns
+    : currencyCampaigns.filter((campaign) => campaign.id === activeCampaignId);
   const available = campaigns.filter((campaign) => campaign.totals !== null);
   const emptyCount = campaigns.filter((campaign) => campaign.reporting === 'empty').length;
   const unavailableCount = campaigns.filter((campaign) => campaign.reporting === 'unavailable').length;
@@ -53,7 +77,8 @@ export function ClientPortalPage() {
   }
   const chart = [...daily].sort(([a], [b]) => a.localeCompare(b)).map(([date, spend]) => ({ date, spend }));
   const spend = available.reduce((sum, campaign) => sum + (campaign.totals?.spend ?? 0), 0);
-  const money = (value: number, code = currency) => new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format(value);
+  const money = (value: number, code = currency || data?.wallet?.currencyCode || 'INR') =>
+    new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format(value);
   const lastChecked = available.flatMap((campaign) => campaign.checkedAt ? [campaign.checkedAt] : []).sort()[0];
 
   return (
@@ -68,7 +93,12 @@ export function ClientPortalPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold">Ad performance</h1>
-            {data && <p className="mt-1 text-sm text-slate-600">{data.clientName}</p>}
+            {data && (
+              <p className="mt-1 text-sm text-slate-600">
+                {data.clientName}
+                {data.range && <span className="ml-2 text-xs text-slate-500">({data.range.from} → {data.range.to})</span>}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-end gap-2">
             {currencies.length > 1 && <label className="text-xs font-semibold">Currency
@@ -77,10 +107,32 @@ export function ClientPortalPage() {
                 {currencies.map((code) => <option key={code}>{code}</option>)}
               </select>
             </label>}
-            {[7, 30].map((range) => <button type="button" key={range} aria-pressed={days === range}
-              className={days === range ? 'meta-btn-buy' : 'meta-btn-secondary'} onClick={() => setDays(range)}>
+            {currencyCampaigns.length > 1 && <label className="text-xs font-semibold">Campaign
+              <select className="ml-2 rounded border border-slate-300 bg-white px-2 py-1" value={activeCampaignId}
+                onChange={(e) => setSelectedCampaignId(e.target.value)}>
+                <option value="ALL">All campaigns ({currencyCampaigns.length})</option>
+                {currencyCampaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>}
+            {(['7', '30'] as const).map((range) => <button type="button" key={range} aria-pressed={rangeMode === range}
+              className={rangeMode === range ? 'meta-btn-buy' : 'meta-btn-secondary'} onClick={() => setRangeMode(range)}>
               {range} days
             </button>)}
+            <button type="button" aria-pressed={rangeMode === 'custom'}
+              className={rangeMode === 'custom' ? 'meta-btn-buy' : 'meta-btn-secondary'} onClick={() => setRangeMode('custom')}>
+              Custom dates
+            </button>
+            {rangeMode === 'custom' && (
+              <div className="flex items-center gap-1.5">
+                <input type="date" aria-label="From date" value={customFrom} max={customTo}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                <span className="text-xs text-slate-500">to</span>
+                <input type="date" aria-label="To date" value={customTo} min={customFrom}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+              </div>
+            )}
           </div>
         </div>
 
@@ -90,13 +142,17 @@ export function ClientPortalPage() {
         </div>}
 
         {data && <>
-          <div className="grid gap-px border border-[#d9e0e8] bg-[#d9e0e8] sm:grid-cols-3">
+          <div className="grid gap-px border border-[#d9e0e8] bg-[#d9e0e8] sm:grid-cols-2 lg:grid-cols-4">
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Meta ad spend</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{available.length ? money(spend) : '—'}</p></div>
-            <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Link clicks</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">{available.length ? integer.format(available.reduce((sum, row) => sum + (row.totals?.linkClicks ?? 0), 0)) : '—'}</p></div>
+            <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Funds added (period)</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-700">
+                {data.fundsAddedInRangeMinor != null ? money(Number(data.fundsAddedInRangeMinor) / 100, data.wallet?.currencyCode || currency) : '—'}
+              </p></div>
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Available wallet balance</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{data.wallet ? money(Number(data.wallet.balanceMinor) / 100, data.wallet.currencyCode) : '—'}</p></div>
+            <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Link clicks</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums">{available.length ? integer.format(available.reduce((sum, row) => sum + (row.totals?.linkClicks ?? 0), 0)) : '—'}</p></div>
           </div>
 
           {!data.campaigns.length && <p className="border border-[#d9e0e8] bg-white p-4 text-sm">Your account team hasn’t shared any campaigns yet.</p>}
@@ -127,17 +183,29 @@ export function ClientPortalPage() {
           </section>}
           {campaigns.length > 0 && <section className="overflow-x-auto border border-[#d9e0e8] bg-white">
             <h2 className="px-4 py-3 font-semibold">Campaigns</h2>
-            <table className="w-full min-w-[650px] text-left text-sm">
+            <table className="w-full min-w-[750px] text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-700">
-                <tr>{['Campaign', 'Status', 'Spend', 'Impressions', 'Reach', 'Link clicks', 'Meta-reported results'].map((label) =>
+                <tr>{['Campaign', 'Status', 'Budget / Remaining', 'Spend', 'Impressions', 'Reach', 'Link clicks', 'Meta-reported results'].map((label) =>
                   <th key={label} scope="col" className="px-4 py-2">{label}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {campaigns.map(({ id, name, status, hasDisapprovedAd, totals }) => <tr key={id}>
+                {campaigns.map(({ id, name, status, hasDisapprovedAd, dailyBudgetMinor, lifetimeBudgetMinor, budgetRemainingMinor, totals }) => <tr key={id}>
                   <th scope="row" className="px-4 py-3 font-semibold">{name}</th>
                   <td className="px-4 py-3">
                     <span className="capitalize">{status?.replace(/_/g, ' ').toLowerCase() || 'Unavailable'}</span>
                     {hasDisapprovedAd && <span className="mt-1 block text-xs font-semibold text-red-700">Contains a disapproved ad</span>}
+                  </td>
+                  <td className="px-4 py-3 text-xs tabular-nums">
+                    <div>
+                      {lifetimeBudgetMinor
+                        ? money(Number(lifetimeBudgetMinor) / 100)
+                        : dailyBudgetMinor
+                          ? `${money(Number(dailyBudgetMinor) / 100)}/day`
+                          : 'Ad-set level'}
+                    </div>
+                    {budgetRemainingMinor && (
+                      <div className="text-slate-500">Rem: {money(Number(budgetRemainingMinor) / 100)}</div>
+                    )}
                   </td>
                   <td className="px-4 py-3 tabular-nums">{totals ? money(totals.spend) : '—'}</td>
                   <td className="px-4 py-3 tabular-nums">{totals ? integer.format(totals.impressions) : '—'}</td>
