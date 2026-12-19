@@ -68,6 +68,24 @@ export class MetaController {
     return this.metaService.getAdAccountDetails(id);
   }
 
+  @Get('accounts/:id/campaigns')
+  @ApiOperation({ summary: 'List live Meta campaigns and budgets for a specific Ad Account' })
+  async getAdAccountCampaigns(@Param('id') id: string, @CurrentActor() actor: AuthPrincipal) {
+    return this.metaService.getAdAccountCampaigns(actor, id);
+  }
+
+  @Get('accounts/:id/campaigns/report')
+  @ApiOperation({ summary: 'Get campaign spend, budget, and ad account funds added/available for a custom date range' })
+  async getCampaignSpendReport(
+    @Param('id') id: string,
+    @CurrentActor() actor: AuthPrincipal,
+    @Query('campaignId') campaignId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string
+  ) {
+    return this.metaService.getCampaignSpendReport(actor, id, { campaignId, from, to });
+  }
+
   @Post('sync')
   @ApiOperation({ summary: 'Trigger Meta sync job for organization and user' })
   async syncMeta(

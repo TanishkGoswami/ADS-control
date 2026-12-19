@@ -1,4 +1,5 @@
-import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import type { AuthPrincipal } from '@ads-control/shared';
 import { PrismaService } from '../../common/prisma.service';
 import { CacheService } from '../../common/cache/cache.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -784,7 +785,11 @@ export class MetaService {
     // 1. Validate token identity against Meta Graph API (never pass token in URL)
     let meJson: any;
     try {
-      const meRes = await fetch(`https://graph.facebook.com/${apiVersion}/me?fields=id,name`, { headers });
+      const meRes = await fetch(`https://graph.facebook.com/${apiVersion}/me?fields=id,name`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+        redirect: 'error'
+      });
       meJson = await meRes.json();
       if (!meRes.ok || meJson?.error || !meJson?.id) {
         const metaMsg = meJson?.error?.message || 'Invalid or expired Meta Access Token';
@@ -798,7 +803,11 @@ export class MetaService {
     // 2. Verify token actually has permission to read ad accounts (prevents saving empty-scope tokens)
     let tokenMetaAccountIds: string[] = [];
     try {
-      const accRes = await fetch(`https://graph.facebook.com/${apiVersion}/me/adaccounts?fields=id,name&limit=200`, { headers });
+      const accRes = await fetch(`https://graph.facebook.com/${apiVersion}/me/adaccounts?fields=id,name&limit=200`, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+        redirect: 'error'
+      });
       const accJson = await accRes.json();
       if (!accRes.ok || accJson?.error) {
         const metaMsg = accJson?.error?.message || 'Token is missing ads_read / business_management permission';
@@ -810,6 +819,36 @@ export class MetaService {
     } catch (err: any) {
       if (err instanceof BadRequestException) throw err;
       throw new BadRequestException('Could not verify ad account permissions for this access token.');
+    }
+
+    // 2b. Best-effort automatic upgrade of 1-hour user/Graph Explorer tokens to 60-day long-lived tokens
+    // (Silently falls back to the validated token for System User tokens or tokens from another Meta App)
+    let effectiveToken = cleanToken;
+    let tokenExtended = false;
+    const appId = process.env.META_APP_ID?.trim();
+    const appSecret = process.env.META_APP_SECRET?.trim();
+    if (appId && appSecret) {
+      try {
+        const exchangeUrl = new URL(`https://graph.facebook.com/${apiVersion}/oauth/access_token`);
+        exchangeUrl.search = new URLSearchParams({
+          grant_type: 'fb_exchange_token',
+          client_id: appId,
+          client_secret: appSecret,
+          fb_exchange_token: cleanToken
+        }).toString();
+        const exchangeRes = await fetch(exchangeUrl, {
+          signal: AbortSignal.timeout(8000),
+          redirect: 'error'
+        });
+        const exchangeJson = await exchangeRes.json().catch(() => null);
+        if (exchangeRes.ok && typeof exchangeJson?.access_token === 'string' && exchangeJson.access_token.length >= 20) {
+          effectiveToken = exchangeJson.access_token;
+          tokenExtended = true;
+          this.logger.log(`Auto-extended Meta Access Token to long-lived (~60 days) for Meta actor ${String(meJson.id)}.`);
+        }
+      } catch {
+        // Non-fatal: keep validated token (e.g., System User token or different app)
+      }
     }
 
     const metaActorId = String(meJson.id);
@@ -833,7 +872,7 @@ export class MetaService {
           where: { id: existing.id },
           data: {
             internalName,
-            tokenSecretReference: cleanToken,
+            tokenSecretReference: effectiveToken,
             connectionStatus: 'CONNECTED',
             userId: ownerUser.id,
             lastSuccessfulSyncAt: new Date()
@@ -846,7 +885,7 @@ export class MetaService {
             userId: ownerUser.id,
             internalName,
             externalContextId,
-            tokenSecretReference: cleanToken,
+            tokenSecretReference: effectiveToken,
             connectionStatus: 'CONNECTED',
             lastSuccessfulSyncAt: new Date()
           },
@@ -911,19 +950,22 @@ export class MetaService {
     this.realtime.broadcast('META_ASSETS_UPDATED', { organizationId: orgId, userId: ownerUser.id, timestamp: Date.now() });
     this.realtime.broadcast('USERS_UPDATED', { organizationId: orgId, userId: ownerUser.id, timestamp: Date.now() });
 
+    const extendedSuffix = tokenExtended ? ' (auto-extended to 60 days)' : '';
+
     return {
       success: true,
       connectionId: connection.id,
       name: connection.internalName,
+      tokenExtended,
       metaActor: { id: metaActorId, name: metaActorName },
       assignedUser: { id: ownerUser.id, name: ownerUser.name, role: ownerUser.role },
       syncedAccountsCount,
       message:
         syncedAccountsCount > 0
           ? grantAllAdsManagers
-            ? `Connected "${connection.internalName}" and synced ${syncedAccountsCount} ad account(s) for Admins and all active Ads Managers.`
-            : `Connected "${connection.internalName}" and synced ${syncedAccountsCount} ad account(s) for ${ownerUser.name} and workspace Admins.`
-          : `Connected "${connection.internalName}" for ${ownerUser.name}. No ad accounts are assigned to this token yet in Meta Business Settings.`
+            ? `Connected "${connection.internalName}"${extendedSuffix} and synced ${syncedAccountsCount} ad account(s) for Admins and all active Ads Managers.`
+            : `Connected "${connection.internalName}"${extendedSuffix} and synced ${syncedAccountsCount} ad account(s) for ${ownerUser.name} and workspace Admins.`
+          : `Connected "${connection.internalName}"${extendedSuffix} for ${ownerUser.name}. No ad accounts are assigned to this token yet in Meta Business Settings.`
     };
   }
 
@@ -949,6 +991,362 @@ export class MetaService {
       await this.syncMetaAssets();
     }
     return { status: 'EVENT_RECEIVED' };
+  }
+
+  private async resolveAccessibleAccountForCampaigns(actor: AuthPrincipal, adAccountId: string) {
+    if (actor.sessionKind !== 'WEB' || !['ADMIN', 'FINANCE', 'ADS_MANAGER'].includes(actor.role)) {
+      throw new ForbiddenException('Admin, Finance, or Ads Manager access required');
+    }
+    const account = await this.prisma.adAccount.findFirst({
+      where: {
+        id: adAccountId,
+        organizationId: actor.organizationId,
+        ...(actor.role === 'ADS_MANAGER'
+          ? {
+              OR: [
+                { userAccess: { some: { userId: actor.userId } } },
+                { businessPortfolio: { metaConnection: { userId: actor.userId } } },
+                { businessPortfolio: { userAccess: { some: { userId: actor.userId } } } }
+              ]
+            }
+          : {})
+      },
+      include: {
+        businessPortfolio: {
+          include: {
+            metaConnection: true
+          }
+        }
+      }
+    });
+    if (!account) {
+      throw new NotFoundException('Ad account not found or unauthorized');
+    }
+    const connection = account.businessPortfolio?.metaConnection;
+    const token = connection?.connectionStatus === 'CONNECTED'
+      ? connection.tokenSecretReference || this.getAccessToken()
+      : connection ? '' : this.getAccessToken();
+    if (!token) {
+      throw new BadRequestException('This ad account has no active Meta connection. Please reconnect Meta or add an Access Token.');
+    }
+    const metaAccountId = account.metaAdAccountId.replace(/^act_/i, '');
+    if (!/^\d+$/.test(metaAccountId)) {
+      throw new BadRequestException('Invalid Meta ad account identifier');
+    }
+    return { account, token, metaAccountId };
+  }
+
+  private normalizeDateRange(timezone: string, from?: string, to?: string): { from: string; to: string } {
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+    let until = to?.trim();
+    let since = from?.trim();
+    if (!until) {
+      const now = new Date();
+      try {
+        until = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone || 'UTC' }).format(now);
+      } catch {
+        until = now.toISOString().slice(0, 10);
+      }
+    }
+    if (!since) {
+      const start = new Date(`${until}T00:00:00Z`);
+      start.setUTCDate(start.getUTCDate() - 6);
+      since = start.toISOString().slice(0, 10);
+    }
+    if (!isoDate.test(since) || !isoDate.test(until)) {
+      throw new BadRequestException('Dates must use YYYY-MM-DD format');
+    }
+    const sinceMs = Date.parse(`${since}T00:00:00Z`);
+    const untilMs = Date.parse(`${until}T00:00:00Z`);
+    if (Number.isNaN(sinceMs) || Number.isNaN(untilMs) || sinceMs > untilMs) {
+      throw new BadRequestException('Start date must be on or before end date');
+    }
+    const days = Math.floor((untilMs - sinceMs) / (24 * 60 * 60 * 1000)) + 1;
+    if (days > 366) {
+      throw new BadRequestException('Date range cannot exceed 366 days');
+    }
+    return { from: since, to: until };
+  }
+
+  private async metaGraphGet<T>(token: string, path: string, params: Record<string, string>): Promise<T> {
+    const apiVersion = process.env.META_GRAPH_API_VERSION || 'v22.0';
+    const url = new URL(`https://graph.facebook.com/${apiVersion}/${path}`);
+    url.search = new URLSearchParams(params).toString();
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+      redirect: 'error'
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.error) {
+      const msg = json?.error?.message || `Meta Graph API error (${res.status})`;
+      throw new BadRequestException(`Meta API error: ${msg}`);
+    }
+    return json as T;
+  }
+
+  private extractInsightResults(actions?: Array<{ action_type: string; value: string }>) {
+    const aliases: Record<'leads' | 'purchases' | 'conversations', string[]> = {
+      leads: ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead'],
+      purchases: ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase'],
+      conversations: ['onsite_conversion.messaging_conversation_started_7d', 'onsite_conversion.messaging_first_reply']
+    };
+    return Object.fromEntries(
+      Object.entries(aliases).map(([key, list]) => {
+        const match = list.map((name) => actions?.find((item) => item.action_type === name)).find(Boolean);
+        return [key, match ? Number(match.value) : null];
+      })
+    ) as Record<'leads' | 'purchases' | 'conversations', number | null>;
+  }
+
+  async getAdAccountCampaigns(actor: AuthPrincipal, adAccountId: string) {
+    const { account, token, metaAccountId } = await this.resolveAccessibleAccountForCampaigns(actor, adAccountId);
+    const cacheKey = `meta:campaigns:${actor.organizationId}:${account.id}`;
+
+    return this.cache.wrap(cacheKey, async () => {
+      const data = await this.metaGraphGet<{
+        data?: Array<{
+          id: string;
+          name: string;
+          effective_status?: string;
+          objective?: string;
+          daily_budget?: string;
+          lifetime_budget?: string;
+          budget_remaining?: string;
+          spend_cap?: string;
+        }>;
+      }>(token, `act_${metaAccountId}/campaigns`, {
+        fields: 'id,name,effective_status,objective,daily_budget,lifetime_budget,budget_remaining,spend_cap',
+        limit: '150'
+      });
+
+      return {
+        adAccount: {
+          id: account.id,
+          name: account.name,
+          metaAdAccountId: account.metaAdAccountId,
+          currencyCode: account.currencyCode,
+          timezoneName: account.timezoneName,
+          availableBalanceMinor: (account.currentTrackedBalanceMinor || 0n).toString()
+        },
+        campaigns: (data?.data || []).map((c) => ({
+          id: c.id,
+          name: c.name,
+          status: c.effective_status || 'UNKNOWN',
+          objective: c.objective || null,
+          dailyBudgetMinor: c.daily_budget || null,
+          lifetimeBudgetMinor: c.lifetime_budget || null,
+          budgetRemainingMinor: c.budget_remaining || null,
+          spendCapMinor: c.spend_cap || null
+        }))
+      };
+    }, 180);
+  }
+
+  async getCampaignSpendReport(
+    actor: AuthPrincipal,
+    adAccountId: string,
+    options: { campaignId?: string; from?: string; to?: string }
+  ) {
+    const { account, token, metaAccountId } = await this.resolveAccessibleAccountForCampaigns(actor, adAccountId);
+    const range = this.normalizeDateRange(account.timezoneName, options.from, options.to);
+    const cleanCampaignId = options.campaignId && options.campaignId !== 'ALL' ? options.campaignId.trim() : undefined;
+    if (cleanCampaignId && !/^\d{5,32}$/.test(cleanCampaignId)) {
+      throw new BadRequestException('Invalid Meta campaign ID');
+    }
+
+    const cacheKey = `meta:campaign-report:${actor.organizationId}:${account.id}:${cleanCampaignId || 'ALL'}:${range.from}:${range.to}`;
+
+    return this.cache.wrap(cacheKey, async () => {
+      const timeRange = JSON.stringify({ since: range.from, until: range.to });
+      const insightFields = 'date_start,spend,impressions,reach,inline_link_clicks,actions';
+      const rangeStart = new Date(`${range.from}T00:00:00.000Z`);
+      const rangeEnd = new Date(`${range.to}T23:59:59.999Z`);
+
+      // 1. Fetch Meta insights + Ad Account DB funds in parallel
+      const targetPath = cleanCampaignId ? `${cleanCampaignId}/insights` : `act_${metaAccountId}/insights`;
+
+      const [
+        campaignMeta,
+        targetRangeRes,
+        targetDailyRes,
+        accountRangeRes,
+        campaignBreakdownRes,
+        topupsInRange,
+        activeLotsAgg
+      ] = await Promise.all([
+        cleanCampaignId
+          ? this.metaGraphGet<{
+              id: string;
+              name: string;
+              account_id?: string;
+              effective_status?: string;
+              objective?: string;
+              daily_budget?: string;
+              lifetime_budget?: string;
+              budget_remaining?: string;
+              spend_cap?: string;
+            }>(token, cleanCampaignId, {
+              fields: 'id,name,account_id,effective_status,objective,daily_budget,lifetime_budget,budget_remaining,spend_cap'
+            })
+          : Promise.resolve(null),
+        this.metaGraphGet<{ data?: any[] }>(token, targetPath, {
+          fields: insightFields,
+          time_range: timeRange,
+          limit: '10'
+        }),
+        this.metaGraphGet<{ data?: any[] }>(token, targetPath, {
+          fields: 'date_start,spend,impressions,inline_link_clicks',
+          time_range: timeRange,
+          time_increment: '1',
+          limit: '400'
+        }),
+        cleanCampaignId
+          ? this.metaGraphGet<{ data?: any[] }>(token, `act_${metaAccountId}/insights`, {
+              fields: 'spend',
+              time_range: timeRange,
+              limit: '5'
+            }).catch(() => ({ data: [] }))
+          : Promise.resolve(null),
+        !cleanCampaignId
+          ? this.metaGraphGet<{ data?: any[] }>(token, `act_${metaAccountId}/insights`, {
+              level: 'campaign',
+              fields: 'campaign_id,campaign_name,spend,impressions,reach,inline_link_clicks,actions',
+              time_range: timeRange,
+              limit: '150'
+            }).catch(() => ({ data: [] }))
+          : Promise.resolve(null),
+        this.prisma.metaTopupSession.findMany({
+          where: {
+            organizationId: actor.organizationId,
+            selectedAdAccountId: account.id,
+            OR: [
+              { operationalState: { in: ['UI_OBSERVED', 'REVIEW_REQUIRED'] } },
+              { financialReviewState: 'CONFIRMED' }
+            ],
+            createdAt: { gte: rangeStart, lte: rangeEnd }
+          },
+          select: {
+            id: true,
+            selectedAmountMinor: true,
+            operationalState: true,
+            financialReviewState: true,
+            fundingSourceType: true,
+            uiObservedAt: true,
+            createdAt: true
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 50
+        }),
+        this.prisma.fundLot.aggregate({
+          where: {
+            organizationId: actor.organizationId,
+            locationAdAccountId: account.id,
+            status: { in: ['AVAILABLE', 'ALLOCATED'] }
+          },
+          _sum: { currentAmountMinor: true }
+        })
+      ]);
+
+      if (campaignMeta && campaignMeta.account_id && String(campaignMeta.account_id) !== metaAccountId) {
+        throw new BadRequestException('Selected campaign does not belong to this Ad Account');
+      }
+
+      const rangeRow = targetRangeRes?.data?.[0] || null;
+      const spend = Number(rangeRow?.spend ?? 0);
+      const impressions = Number(rangeRow?.impressions ?? 0);
+      const reach = rangeRow?.reach != null ? Number(rangeRow.reach) : null;
+      const linkClicks = Number(rangeRow?.inline_link_clicks ?? 0);
+      const results = this.extractInsightResults(rangeRow?.actions);
+
+      const dailyMap = new Map<string, { spend: number; impressions: number; linkClicks: number }>();
+      for (const row of targetDailyRes?.data || []) {
+        if (row?.date_start) {
+          dailyMap.set(row.date_start, {
+            spend: Number(row.spend ?? 0),
+            impressions: Number(row.impressions ?? 0),
+            linkClicks: Number(row.inline_link_clicks ?? 0)
+          });
+        }
+      }
+
+      const daily: Array<{ date: string; spend: number; impressions: number; linkClicks: number }> = [];
+      const cursor = new Date(`${range.from}T00:00:00Z`);
+      while (cursor.toISOString().slice(0, 10) <= range.to) {
+        const day = cursor.toISOString().slice(0, 10);
+        const point = dailyMap.get(day);
+        daily.push({
+          date: day,
+          spend: point?.spend ?? 0,
+          impressions: point?.impressions ?? 0,
+          linkClicks: point?.linkClicks ?? 0
+        });
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+
+      const fundsAddedMinor = topupsInRange.reduce((sum, item) => sum + (item.selectedAmountMinor ?? 0n), 0n);
+      const accountSpendInRange = cleanCampaignId
+        ? Number(accountRangeRes?.data?.[0]?.spend ?? spend)
+        : spend;
+
+      return {
+        adAccount: {
+          id: account.id,
+          name: account.name,
+          metaAdAccountId: account.metaAdAccountId,
+          currencyCode: account.currencyCode,
+          timezoneName: account.timezoneName
+        },
+        range,
+        checkedAt: new Date().toISOString(),
+        campaign: campaignMeta
+          ? {
+              id: campaignMeta.id,
+              name: campaignMeta.name,
+              status: campaignMeta.effective_status || 'UNKNOWN',
+              objective: campaignMeta.objective || null,
+              dailyBudgetMinor: campaignMeta.daily_budget || null,
+              lifetimeBudgetMinor: campaignMeta.lifetime_budget || null,
+              budgetRemainingMinor: campaignMeta.budget_remaining || null,
+              spendCapMinor: campaignMeta.spend_cap || null
+            }
+          : null,
+        totals: {
+          spend,
+          impressions,
+          reach,
+          linkClicks,
+          results
+        },
+        daily,
+        campaignBreakdown: (campaignBreakdownRes?.data || [])
+          .map((row: any) => ({
+            campaignId: String(row.campaign_id),
+            campaignName: String(row.campaign_name || row.campaign_id),
+            spend: Number(row.spend ?? 0),
+            impressions: Number(row.impressions ?? 0),
+            reach: row.reach != null ? Number(row.reach) : null,
+            linkClicks: Number(row.inline_link_clicks ?? 0),
+            results: this.extractInsightResults(row.actions)
+          }))
+          .sort((a: any, b: any) => b.spend - a.spend),
+        accountFunds: {
+          availableBalanceMinor: (account.currentTrackedBalanceMinor || 0n).toString(),
+          allocatedLotsMinor: (activeLotsAgg._sum.currentAmountMinor || 0n).toString(),
+          fundsAddedInRangeMinor: fundsAddedMinor.toString(),
+          topupsCountInRange: topupsInRange.length,
+          totalAccountSpendInRange: accountSpendInRange,
+          recentTopups: topupsInRange.slice(0, 10).map((t) => ({
+            id: t.id,
+            amountMinor: (t.selectedAmountMinor ?? 0n).toString(),
+            operationalState: t.operationalState,
+            financialReviewState: t.financialReviewState,
+            fundingSourceType: t.fundingSourceType,
+            observedAt: (t.uiObservedAt || t.createdAt).toISOString()
+          }))
+        }
+      };
+    }, 180);
   }
 }
 

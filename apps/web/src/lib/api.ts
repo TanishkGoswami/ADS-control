@@ -418,6 +418,90 @@ export const fetchAdAccountDetailsApi = async (id: string) => {
   }
 };
 
+export const fetchAdAccountCampaignsApi = async (adAccountId: string) => {
+  const res = await apiClient.get<{
+    adAccount: {
+      id: string;
+      name: string;
+      metaAdAccountId: string;
+      currencyCode: string;
+      timezoneName: string;
+      availableBalanceMinor: string;
+    };
+    campaigns: Array<{
+      id: string;
+      name: string;
+      status: string;
+      objective: string | null;
+      dailyBudgetMinor: string | null;
+      lifetimeBudgetMinor: string | null;
+      budgetRemainingMinor: string | null;
+      spendCapMinor: string | null;
+    }>;
+  }>(`/meta/accounts/${adAccountId}/campaigns`);
+  return res.data;
+};
+
+export const fetchCampaignSpendReportApi = async (
+  adAccountId: string,
+  params: { campaignId?: string; from: string; to: string }
+) => {
+  const res = await apiClient.get<{
+    adAccount: {
+      id: string;
+      name: string;
+      metaAdAccountId: string;
+      currencyCode: string;
+      timezoneName: string;
+    };
+    range: { from: string; to: string };
+    checkedAt: string;
+    campaign: {
+      id: string;
+      name: string;
+      status: string;
+      objective: string | null;
+      dailyBudgetMinor: string | null;
+      lifetimeBudgetMinor: string | null;
+      budgetRemainingMinor: string | null;
+      spendCapMinor: string | null;
+    } | null;
+    totals: {
+      spend: number;
+      impressions: number;
+      reach: number | null;
+      linkClicks: number;
+      results: Record<'leads' | 'purchases' | 'conversations', number | null>;
+    };
+    daily: Array<{ date: string; spend: number; impressions: number; linkClicks: number }>;
+    campaignBreakdown: Array<{
+      campaignId: string;
+      campaignName: string;
+      spend: number;
+      impressions: number;
+      reach: number | null;
+      linkClicks: number;
+      results: Record<'leads' | 'purchases' | 'conversations', number | null>;
+    }>;
+    accountFunds: {
+      availableBalanceMinor: string;
+      allocatedLotsMinor: string;
+      fundsAddedInRangeMinor: string;
+      topupsCountInRange: number;
+      totalAccountSpendInRange: number;
+      recentTopups: Array<{
+        id: string;
+        amountMinor: string;
+        operationalState: string;
+        financialReviewState: string;
+        fundingSourceType: string;
+        observedAt: string;
+      }>;
+    };
+  }>(`/meta/accounts/${adAccountId}/campaigns/report`, { params });
+  return res.data;
+};
+
 export const triggerMetaSyncApi = async (userId?: string) => {
   SWRCache.invalidate('meta');
   SWRCache.invalidate('dashboard');
