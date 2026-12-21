@@ -30,6 +30,7 @@ import {
   BarChart3
 } from 'lucide-react';
 import { CampaignSpendModal } from './CampaignSpendModal';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import {
   fetchMetaAdAccounts,
   triggerMetaSyncApi,
@@ -526,6 +527,7 @@ export const MetaAssetsPage: React.FC = () => {
           <h1 className="text-base font-semibold text-[#0f172a] flex items-center gap-2">
             <Layers className="w-4 h-4 text-[#0064e0]" />
             <span>Meta assets</span>
+            <HelpGuideButton guideId="meta-assets" />
             {!isUserAdmin && (
               <span className="text-[11px] font-medium px-2 py-0.5 bg-blue-50 text-blue-700 rounded-[5px] border border-blue-200/60">
                 Assigned Accounts Only

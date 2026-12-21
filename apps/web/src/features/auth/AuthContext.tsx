@@ -37,8 +37,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       try {
         const currentUser = await getCurrentUserApi();
         if (active) { setToken(savedToken); setUser(currentUser); localStorage.setItem('auth_user', JSON.stringify(currentUser)); }
-      } catch {
-        if (active) { setToken(null); setUser(null); localStorage.removeItem('auth_token'); localStorage.removeItem('auth_user'); }
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (active && (status === 401 || status === 403 || !localStorage.getItem('auth_user'))) {
+          setToken(null);
+          setUser(null);
+          localStorage.removeItem('auth_token');
+          localStorage.removeItem('auth_user');
+        }
       } finally { if (active) setIsLoading(false); }
     };
     const unauthorized = () => { SWRCache.invalidate(''); setToken(null); setUser(null); };

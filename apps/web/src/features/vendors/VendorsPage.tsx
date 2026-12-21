@@ -23,6 +23,7 @@ import {
   recordVendorRepaymentApi
 } from '../../lib/api';
 import { formatINR, VendorDto } from '@ads-control/shared';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import { exportToCSV } from '../../lib/export';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { NotificationModal } from '../../components/ModalDialog';
@@ -185,13 +186,8 @@ export const VendorsPage: React.FC = () => {
             <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
               <Building2 className="w-4 h-4 text-[#0064e0]" />
               <span>Vendor Credit & Overpayment Control</span>
+              <HelpGuideButton guideId="vendors" />
             </h1>
-            <InfoTooltip
-              title="Vendor Credit & Funding"
-              text="Tracks vendor funding batches, credit repayments, and automatically prevents overpayment liabilities."
-              hinglishHelp="Vendors se funding lene aur unhe wapas repay karne ka pura ledger record yahan manage hota hai."
-              side="bottom"
-            />
           </div>
           <p className="text-xs text-[#64748b] mt-0.5">
             Vendor funding batches, credit repayments, and automatic overpayment protection.

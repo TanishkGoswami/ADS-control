@@ -11,6 +11,7 @@ import {
 } from '../../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtimeEvent } from '../../lib/realtime';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import {
   UserPlus,
   Users,
@@ -258,6 +259,7 @@ export const TeamManagementPage: React.FC = () => {
             <h1 className="text-base font-semibold text-[#0a1317]">
               Team & Role Access
             </h1>
+            <HelpGuideButton guideId="team" />
             <span className="text-[11px] font-medium px-2 py-0.5 bg-[#f0f2f5] text-[#657383] rounded-full border border-[#e4e6eb]">
               {users.length} members
             </span>
