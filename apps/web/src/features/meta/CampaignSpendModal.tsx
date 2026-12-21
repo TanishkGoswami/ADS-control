@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { BarChart3, Calendar, RefreshCw, Target, Wallet, X, AlertCircle } from 'lucide-react';
 import { fetchAdAccountCampaignsApi, fetchCampaignSpendReportApi } from '../../lib/api';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 
 interface AdAccountOption {
   id: string;
@@ -176,7 +177,10 @@ export const CampaignSpendModal: React.FC<CampaignSpendModalProps> = ({
             <div className="p-2 rounded-md bg-blue-50 text-[#0064e0] border border-blue-100">
               <BarChart3 className="w-4 h-4" />
             </div>
-            <h3 className="text-sm font-bold text-[#0f172a]">Campaign Spend &amp; Account Funds Inspector</h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-bold text-[#0f172a]">Campaign Spend &amp; Account Funds Inspector</h3>
+              <HelpGuideButton guideId="campaign-spend" />
+            </div>
           </div>
           <button
             type="button"

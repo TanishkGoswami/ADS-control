@@ -101,26 +101,10 @@ export const fetchDashboardMetrics = async (userId?: string, forceRefresh = fals
   return SWRCache.fetch(
     cacheKey,
     async () => {
-      try {
-        const res = await apiClient.get<DashboardMetricsDto>('/reports/dashboard-metrics', {
-          params: userId && userId !== 'ALL' ? { userId } : {}
-        });
-        return res.data;
-      } catch (err) {
-        return {
-          totalAdAccounts: 0,
-          activeAdAccounts: 0,
-          restrictedAdAccounts: 0,
-          totalClientFundsMinor: '0',
-          totalVendorPayablesMinor: '0',
-          totalVendorReceivablesMinor: '0',
-          totalLockedFundsMinor: '0',
-          agencyFreePoolMinor: '0',
-          todaySpendMinor: '0',
-          unresolvedDiscrepanciesCount: 0,
-          openAlertsCount: 0
-        };
-      }
+      const res = await apiClient.get<DashboardMetricsDto>('/reports/dashboard-metrics', {
+        params: userId && userId !== 'ALL' ? { userId } : {}
+      });
+      return res.data;
     },
     { forceRefresh, ttl: 45000 }
   );

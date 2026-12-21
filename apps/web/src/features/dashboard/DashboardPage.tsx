@@ -10,6 +10,7 @@ import {
   X
 } from 'lucide-react';
 import { CampaignSpendModal } from '../meta/CampaignSpendModal';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import {
   fetchDashboardMetrics,
   fetchMetaAdAccounts,
@@ -121,6 +122,7 @@ interface CleanMetricCardProps {
   hint: string;
   to?: string;
   valueClassName?: string;
+  loading?: boolean;
 }
 
 const CleanMetricCard: React.FC<CleanMetricCardProps> = ({
@@ -128,7 +130,8 @@ const CleanMetricCard: React.FC<CleanMetricCardProps> = ({
   value,
   hint,
   to,
-  valueClassName = 'text-[#111827]'
+  valueClassName = 'text-[#111827]',
+  loading = false
 }) => {
   const inner = (
     <div className="flex flex-col justify-between h-full">
@@ -138,9 +141,13 @@ const CleanMetricCard: React.FC<CleanMetricCardProps> = ({
           <ArrowUpRight className="w-3.5 h-3.5 text-[#9ca3af] group-hover:text-[#0064e0] transition-colors" />
         )}
       </div>
-      <div className={`text-2xl font-semibold tracking-tight tabular-nums mt-2 ${valueClassName}`}>
-        {value}
-      </div>
+      {loading ? (
+        <div className="h-7 w-28 bg-[#f3f4f6] rounded animate-pulse mt-2" />
+      ) : (
+        <div className={`text-2xl font-semibold tracking-tight tabular-nums mt-2 ${valueClassName}`}>
+          {value}
+        </div>
+      )}
       <div className="text-xs text-[#6b7280] mt-1">{hint}</div>
     </div>
   );
@@ -182,24 +189,28 @@ export const DashboardPage: React.FC = () => {
   const effectiveUserId = isUserAdmin ? selectedManagerId : currentUser?.id;
 
   const {
-    data: metrics = {
-      totalAdAccounts: 0,
-      activeAdAccounts: 0,
-      restrictedAdAccounts: 0,
-      totalClientFundsMinor: '0',
-      totalVendorPayablesMinor: '0',
-      totalVendorReceivablesMinor: '0',
-      totalLockedFundsMinor: '0',
-      agencyFreePoolMinor: '0',
-      todaySpendMinor: '0',
-      unresolvedDiscrepanciesCount: 0,
-      openAlertsCount: 0
-    }
+    data: metricsData,
+    isLoading: isMetricsLoading
   } = useQuery({
     queryKey: ['dashboard-metrics', effectiveUserId],
     queryFn: () => fetchDashboardMetrics(effectiveUserId, false),
-    staleTime: 1000 * 60 * 5
+    staleTime: 1000 * 60 * 5,
+    retry: 2
   });
+
+  const metrics = metricsData ?? {
+    totalAdAccounts: 0,
+    activeAdAccounts: 0,
+    restrictedAdAccounts: 0,
+    totalClientFundsMinor: '0',
+    totalVendorPayablesMinor: '0',
+    totalVendorReceivablesMinor: '0',
+    totalLockedFundsMinor: '0',
+    agencyFreePoolMinor: '0',
+    todaySpendMinor: '0',
+    unresolvedDiscrepanciesCount: 0,
+    openAlertsCount: 0
+  };
 
   const { data: adAccounts = [] } = useQuery({
     queryKey: ['dashboard-meta-accounts', effectiveUserId],
@@ -224,7 +235,7 @@ export const DashboardPage: React.FC = () => {
   const { data: recentTransactions = [] } = useQuery({
     queryKey: ['ledger-transactions'],
     queryFn: () => fetchLedgerTransactions(),
-    enabled: canAccessFinance,
+    enabled: isUserFinance || (canAccessFinance && rightTab === 'ACTIVITY'),
     staleTime: 1000 * 60 * 3
   });
 
@@ -237,7 +248,7 @@ export const DashboardPage: React.FC = () => {
         return { items: [], total: 0 };
       }
     },
-    enabled: !canAccessFinance,
+    enabled: !canAccessFinance && rightTab === 'ACTIVITY',
     staleTime: 1000 * 60 * 2
   });
 
@@ -348,7 +359,11 @@ export const DashboardPage: React.FC = () => {
     setSpendModalOpen(true);
   };
 
-  const totalAccountsCount = metrics.totalAdAccounts || adAccounts.length;
+  const totalAccountsCount = metricsData ? metrics.totalAdAccounts : adAccounts.length;
+  const activeAccountsCount = metricsData ? metrics.activeAdAccounts : activeAccounts.length;
+  const restrictedAccountsCount = metricsData
+    ? metrics.restrictedAdAccounts
+    : adAccounts.length - activeAccounts.length;
   const lockedMinor = toMinorBigInt(metrics.totalLockedFundsMinor);
 
   return (
@@ -356,13 +371,35 @@ export const DashboardPage: React.FC = () => {
       {/* Minimal Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-[#111827] tracking-tight">
-            Dashboard
-          </h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-lg font-semibold text-[#111827] tracking-tight">
+                Dashboard
+              </h1>
+              <HelpGuideButton guideId="dashboard" />
+            </div>
+
+            {!isUserFinance && adAccounts.length > 0 && (
+              <>
+                <span className="h-4 w-px bg-[#e5e7eb] hidden sm:inline-block" aria-hidden="true" />
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openCampaignSpend(activeAccounts[0]?.id || adAccounts[0]?.id)}
+                    className="h-8 px-3 bg-[#0064e0] hover:bg-[#0052b8] text-white rounded-lg text-xs font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Campaign Spend</span>
+                  </button>
+                  <HelpGuideButton guideId="campaign-spend" />
+                </div>
+              </>
+            )}
+          </div>
           <p className="text-xs text-[#6b7280] mt-0.5">
             {isUserFinance
               ? 'Treasury balances, ledger activity, and alerts'
-              : `${metrics.activeAdAccounts} active accounts · ${totalAccountsCount} total synced`}
+              : `${activeAccountsCount} active accounts · ${totalAccountsCount} total synced`}
           </p>
         </div>
 
@@ -382,17 +419,6 @@ export const DashboardPage: React.FC = () => {
               ))}
             </select>
           )}
-
-          {!isUserFinance && adAccounts.length > 0 && (
-            <button
-              type="button"
-              onClick={() => openCampaignSpend(activeAccounts[0]?.id || adAccounts[0]?.id)}
-              className="h-9 px-3.5 bg-white hover:bg-[#f9fafb] text-[#111827] border border-[#e5e7eb] rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-[#0064e0]" />
-              <span>Campaign Spend</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -403,18 +429,21 @@ export const DashboardPage: React.FC = () => {
           value={formatINR(metrics.agencyFreePoolMinor)}
           hint="Available pool balance"
           valueClassName="text-[#0064e0]"
+          loading={isMetricsLoading && !metricsData}
         />
         <CleanMetricCard
           label="Client Wallets"
           value={formatINR(metrics.totalClientFundsMinor)}
           hint="Ready to allocate"
           to="/clients"
+          loading={isMetricsLoading && !metricsData}
         />
         <CleanMetricCard
           label="Vendor Payable"
           value={formatINR(metrics.totalVendorPayablesMinor)}
           hint="Outstanding credit"
           to={canAccessFinance ? '/vendors' : undefined}
+          loading={isMetricsLoading && !metricsData}
         />
         <CleanMetricCard
           label="Locked in Restricted"
@@ -428,6 +457,7 @@ export const DashboardPage: React.FC = () => {
           }
           to={!isUserFinance ? '/meta' : '/reconciliation'}
           valueClassName={lockedMinor > 0n ? 'text-rose-600' : 'text-[#111827]'}
+          loading={isMetricsLoading && !metricsData}
         />
       </div>
 
@@ -630,7 +660,7 @@ export const DashboardPage: React.FC = () => {
                 <span>
                   {accountTab === 'STUCK'
                     ? `${hiddenZeroRestricted} restricted accounts with ₹0.00 hidden`
-                    : `${activeAccounts.length} active · ${metrics.restrictedAdAccounts} restricted`}
+                    : `${activeAccounts.length} active · ${restrictedAccountsCount} restricted`}
                 </span>
                 <NavLink to="/meta" className="font-medium text-[#0064e0] hover:underline">
                   Meta Assets →

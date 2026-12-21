@@ -14,6 +14,7 @@ import { formatINR, ClientDto, AdAccountDto } from '@ads-control/shared';
 import { exportToCSV } from '../../lib/export';
 import { AccountMultiSelect } from './AccountMultiSelect';
 import { ClientPortalSettings } from '../client-portal/ClientPortalSettings';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import { useAuth } from '../auth/AuthContext';
 import { InfoTooltip } from '../../components/InfoTooltip';
 
@@ -348,6 +349,7 @@ export const ClientsPage: React.FC = () => {
           <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
             <Users className="w-4 h-4 text-[#0064e0]" />
             <span>Clients</span>
+            <HelpGuideButton guideId="clients" />
           </h1>
           <p className="text-[11px] text-[#64748b] mt-0.5">
             Manage client access and ad budgets.

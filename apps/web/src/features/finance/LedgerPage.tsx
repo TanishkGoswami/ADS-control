@@ -22,6 +22,7 @@ import {
   postManualJournalTransactionApi,
   reverseTransactionApi
 } from '../../lib/api';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import {
   formatINR,
   formatDateTime,
@@ -207,13 +208,8 @@ export const LedgerPage: React.FC = () => {
             <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
               <BookOpenCheck className="w-4 h-4 text-[#0064e0]" />
               <span>Immutable Financial Ledger</span>
+              <HelpGuideButton guideId="finance" />
             </h1>
-            <InfoTooltip
-              title="Double-Entry Financial Ledger"
-              text="An append-only double-entry financial ledger guaranteeing zero float loss and mathematical balance invariance."
-              hinglishHelp="Yeh humara main financial ledger hai. Yahan har payment aur allocation ka record debit aur credit me 100% match hota hai taaki koi rupee miss na ho."
-              side="bottom"
-            />
           </div>
           <p className="text-xs text-[#64748b] mt-0.5">
             Strict double-entry journal ensuring zero float loss, immutable postings, and exact debit/credit invariance.

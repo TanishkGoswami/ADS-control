@@ -17,6 +17,7 @@ import { fetchReconciliationSnapshots, runReconciliationApi } from '../../lib/ap
 import { formatINR } from '@ads-control/shared';
 import { exportToCSV } from '../../lib/export';
 import { InfoTooltip } from '../../components/InfoTooltip';
+import { HelpGuideButton } from '../../components/HelpGuideButton';
 import { NotificationModal } from '../../components/ModalDialog';
 
 export const ReconciliationPage: React.FC = () => {
@@ -120,13 +121,8 @@ export const ReconciliationPage: React.FC = () => {
             <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
               <Scale className="w-4 h-4 text-[#0064e0]" />
               <span>Three-Way Truth Reconciliation</span>
+              <HelpGuideButton guideId="reconciliation" />
             </h1>
-            <InfoTooltip
-              title="Three-Way Truth Reconciliation"
-              text="Cross-verifies Meta API live balance against the Double-Entry Ledger (Account 1100) and Active Client Fund Lots."
-              hinglishHelp="Yeh 3-way check karta hai: Meta Graph API ka real balance, Ledger ka balance, aur client funds. Agar koi bina allocation ke direct card spend hua hai toh discrepancy dikhata hai."
-              side="bottom"
-            />
           </div>
           <p className="text-xs text-[#64748b] mt-0.5">
             Automated verification comparing Meta API Facts, Ledger Prepayment Accounts, and Client Fund Lot Allocations.
