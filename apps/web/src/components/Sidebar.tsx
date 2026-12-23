@@ -9,8 +9,9 @@ import {
   Scale,
   Bell,
   History,
-  UserCog
-  ,WalletCards
+  UserCog,
+  WalletCards,
+  KeyRound
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../features/auth/AuthContext';
@@ -31,6 +32,7 @@ const navItems: NavItem[] = [
   { name: 'Meta Funding', href: '/meta-funding', icon: WalletCards, roles: ['ADMIN', 'FINANCE', 'ADS_MANAGER'] },
   { name: 'Clients & Wallets', href: '/clients', icon: Users, roles: ['ADMIN', 'FINANCE', 'ADS_MANAGER'] },
   { name: 'Team & Users', href: '/team', icon: UserCog, badge: 'Admin', adminOnly: true },
+  { name: 'Integrations', href: '/developer-api', icon: KeyRound, badge: 'Admin', adminOnly: true },
   { name: 'Vendors & Credit', href: '/vendors', icon: Building2, badge: 'Receivable', roles: ['ADMIN', 'FINANCE'] },
   { name: 'Financial Ledger', href: '/finance', icon: BookOpenCheck, roles: ['ADMIN', 'FINANCE'] },
   { name: 'Reconciliation', href: '/reconciliation', icon: Scale, roles: ['ADMIN', 'FINANCE'] },

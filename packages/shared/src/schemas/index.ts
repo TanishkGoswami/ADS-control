@@ -144,7 +144,34 @@ export type CreateVendorInput = z.infer<typeof CreateVendorSchema>;
 export type RecordVendorFundingBatchInput = z.infer<typeof RecordVendorFundingBatchSchema>;
 export type RecordVendorRepaymentInput = z.infer<typeof RecordVendorRepaymentSchema>;
 export type CreateManualAdjustmentInput = z.infer<typeof CreateManualAdjustmentSchema>;
+export const DeveloperScopeSchema = z.enum([
+  'clients:read',
+  'clients:write',
+  'vendors:read',
+  'vendors:write',
+  'ledger:read',
+  'meta:read',
+  'alerts:read',
+  'reconciliation:read',
+  'webhooks:write'
+]);
+
+export const CreateDeveloperApiKeySchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  scopes: z.array(DeveloperScopeSchema).min(1),
+  expiresAt: z.string().datetime().optional().nullable()
+}).strict();
+
+export const CreateDeveloperWebhookSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  url: z.string().url().max(2048),
+  events: z.array(z.string().trim().min(2).max(80)).min(1),
+  apiKeyId: z.string().uuid().optional().nullable()
+}).strict();
+
 export type ExtensionPairingClaimInput = z.infer<typeof ExtensionPairingClaimSchema>;
 export type ExtensionHeartbeatInput = z.infer<typeof ExtensionHeartbeatSchema>;
 export type TopupDetectionInput = z.infer<typeof TopupDetectionSchema>;
 export type TopupMappingInput = z.infer<typeof TopupMappingSchema>;
+export type CreateDeveloperApiKeyInput = z.infer<typeof CreateDeveloperApiKeySchema>;
+export type CreateDeveloperWebhookInput = z.infer<typeof CreateDeveloperWebhookSchema>;
