@@ -27,6 +27,10 @@ import { HelpGuideButton } from '../../components/HelpGuideButton';
 import { exportToCSV } from '../../lib/export';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { NotificationModal } from '../../components/ModalDialog';
+import { Chip, StatusDot } from '../../components/badges/chip';
+import { StatCards } from '../../components/dashboard/stat-cards';
+import { Skeleton } from '../../components/skeleton/skeleton';
+import { Divider } from '../../components/divider/divider';
 
 export const VendorsPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -180,25 +184,29 @@ export const VendorsPage: React.FC = () => {
   return (
     <div className="space-y-4 pb-8 font-sans">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-[#0064e0]" />
-              <span>Vendor Credit & Overpayment Control</span>
-              <HelpGuideButton guideId="vendors" />
-            </h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[#e4e7eb] bg-white p-4 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-600 text-white shadow-sm shadow-emerald-500/20">
+            <Building2 className="h-5 w-5" />
           </div>
-          <p className="text-xs text-[#64748b] mt-0.5">
-            Vendor funding batches, credit repayments, and automatic overpayment protection.
-          </p>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-[15px] font-bold tracking-tight text-[#0f172a]">
+                Vendor Credit &amp; Overpayment Control
+              </h1>
+              <HelpGuideButton guideId="vendors" />
+              <Chip variant="subtle" color="lime">
+                {vendors.length} vendors
+              </Chip>
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => refetchVendors()}
             disabled={isFetching}
-            className="px-2.5 py-1.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-lg text-xs font-medium text-[#0a1317] transition-colors flex items-center gap-1.5 shadow-xs"
+            className="px-3 py-1.5 bg-white hover:bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl text-xs font-medium text-[#0f172a] transition-colors flex items-center gap-1.5 shadow-2xs"
             title="Refresh vendors"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#64748b] ${isFetching ? 'animate-spin' : ''}`} />
@@ -208,7 +216,7 @@ export const VendorsPage: React.FC = () => {
           <button
             onClick={handleExportVendors}
             disabled={filteredVendors.length === 0}
-            className="px-2.5 py-1.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-lg text-xs font-medium text-[#0a1317] transition-colors flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+            className="px-3 py-1.5 bg-white hover:bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl text-xs font-medium text-[#0f172a] transition-colors flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
             title="Export vendor report to CSV"
           >
             <Download className="w-3.5 h-3.5 text-[#64748b]" />
@@ -220,7 +228,7 @@ export const VendorsPage: React.FC = () => {
               setFormError('');
               setShowOnboardModal(true);
             }}
-            className="px-3 py-1.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-lg text-xs font-semibold text-[#0a1317] transition-colors flex items-center gap-1.5 shadow-xs"
+            className="px-3 py-1.5 bg-white hover:bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl text-xs font-semibold text-[#0f172a] transition-colors flex items-center gap-1.5 shadow-2xs"
           >
             <UserPlus className="w-3.5 h-3.5 text-[#0064e0]" />
             <span>Onboard Vendor</span>
@@ -231,7 +239,7 @@ export const VendorsPage: React.FC = () => {
               setFormError('');
               setShowBatchModal(true);
             }}
-            className="px-3 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+            className="px-3.5 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Record Batch</span>
@@ -240,11 +248,11 @@ export const VendorsPage: React.FC = () => {
       </div>
 
       {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left 1 Col: Active Vendors List */}
-        <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-sm flex flex-col overflow-hidden">
+        <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs flex flex-col overflow-hidden">
           {/* Search bar */}
-          <div className="p-3 border-b border-[#e4e6eb] bg-[#fafbfc]">
+          <div className="p-3 border-b border-[#e4e7eb] bg-[#fafbfc]">
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" />
               <input
@@ -252,24 +260,29 @@ export const VendorsPage: React.FC = () => {
                 placeholder="Search vendor name or ref..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e6eb] rounded-lg text-xs text-[#0a1317] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] transition-colors"
+                className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e7eb] rounded-xl text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-2 focus:ring-[#0064e0]/15 transition-colors"
               />
             </div>
           </div>
 
-          <div className="p-3 flex-1 overflow-y-auto max-h-[520px] space-y-2">
-            <div className="text-[11px] font-bold text-[#8595a4] uppercase tracking-wider px-1">
+          <div className="p-3 flex-1 overflow-y-auto max-h-[520px] space-y-2.5">
+            <Divider variant="single" align="start">
               Active Vendors ({filteredVendors.length})
-            </div>
+            </Divider>
 
             {isLoading ? (
-              <div className="p-8 text-center text-xs text-[#657383]">
-                <div className="w-6 h-6 border-2 border-[#0064e0] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                Loading vendors...
+              <div aria-busy className="space-y-2.5">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="rounded-xl border border-[#f1f5f9] p-3 space-y-2">
+                    <Skeleton shape="text" className="h-3.5 w-3/4" />
+                    <Skeleton shape="text" className="h-3 w-1/2" />
+                    <Skeleton shape="text" className="h-4 w-full" />
+                  </div>
+                ))}
               </div>
             ) : filteredVendors.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#657383]">
-                No vendors found. Click "Onboard Vendor" to register a vendor.
+              <div className="rounded-xl border border-dashed border-[#d9e0e8] bg-[#fafbfc] p-8 text-center text-xs text-[#64748b]">
+                No vendors found. Click &ldquo;Onboard Vendor&rdquo; to register a vendor.
               </div>
             ) : (
               filteredVendors.map((v) => {
@@ -280,39 +293,34 @@ export const VendorsPage: React.FC = () => {
                   <div
                     key={v.id}
                     onClick={() => setSelectedVendorId(v.id)}
-                    className={`p-3 rounded-lg border transition-all cursor-pointer space-y-1.5 ${
+                    className={`p-3 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
                       isSelected
-                        ? 'bg-blue-50/50 border-[#0064e0] shadow-xs'
-                        : 'bg-white border-[#e4e6eb] hover:border-[#cbd5e1] hover:bg-[#fafbfc]'
+                        ? 'bg-[#eff6ff]/70 border-[#0064e0] shadow-xs'
+                        : 'bg-white border-[#e4e7eb] hover:border-[#cbd5e1] hover:bg-[#fafbfc]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-blue-50 text-[#0064e0] border border-blue-200 font-bold shrink-0">
+                        <Chip variant="caption" color="blue" className="font-mono">
                           {v.vendorReference}
-                        </span>
-                        <span className="font-semibold text-xs text-[#0a1317] truncate">
+                        </Chip>
+                        <span className="font-semibold text-xs text-[#0f172a] truncate">
                           {v.name}
                         </span>
                       </div>
-                      <span
-                        className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded ${
-                          balanceDue > 0n
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        }`}
-                      >
+                      <Chip variant="caption" color={balanceDue > 0n ? 'yellow' : 'lime'}>
+                        <StatusDot color={balanceDue > 0n ? 'yellow' : 'lime'} />
                         {balanceDue > 0n ? 'PAYABLE' : 'CLEARED'}
-                      </span>
+                      </Chip>
                     </div>
 
-                    <div className="text-[11px] text-[#657383] truncate">
+                    <div className="text-[11px] text-[#64748b] truncate">
                       {v.email || v.phone || 'No contact specified'}
                     </div>
 
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-[#f0f2f5] font-mono">
-                      <span className="text-[#8595a4] text-[11px]">To Repay:</span>
-                      <span className="font-bold text-[#0a1317]">
+                    <div className="flex items-center justify-between text-xs pt-1.5 border-t border-[#f1f5f9] font-mono">
+                      <span className="text-[#64748b] text-[11px] font-sans">To Repay:</span>
+                      <span className="font-bold text-[#0f172a] tabular-nums">
                         {formatINR(v.currentBalanceDueMinor || 0)}
                       </span>
                     </div>
@@ -324,19 +332,19 @@ export const VendorsPage: React.FC = () => {
         </div>
 
         {/* Right 2 Cols: Vendor Overview, Stats & Batches Ledger */}
-        <div className="lg:col-span-2 space-y-3">
+        <div className="lg:col-span-2 space-y-4">
           {selectedVendor ? (
             <>
               {/* Top Banner Card */}
-              <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-sm p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-[#0064e0] border border-blue-200">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Chip variant="subtle" color="blue" className="font-mono">
                       {selectedVendor.vendorReference}
-                    </span>
-                    <h2 className="text-base font-bold text-[#0a1317]">{selectedVendor.name}</h2>
+                    </Chip>
+                    <h2 className="text-base font-bold text-[#0f172a]">{selectedVendor.name}</h2>
                   </div>
-                  <p className="text-xs text-[#657383] mt-1">
+                  <p className="text-xs text-[#64748b] mt-1">
                     {selectedVendor.email || 'No email'} • {selectedVendor.phone || 'No phone'}
                   </p>
                 </div>
@@ -347,7 +355,7 @@ export const VendorsPage: React.FC = () => {
                       setFormError('');
                       setShowRepaymentModal(true);
                     }}
-                    className="px-3.5 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+                    className="px-3.5 py-2 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
                   >
                     <ArrowDownLeft className="w-3.5 h-3.5" />
                     <span>Record Repayment</span>
@@ -356,77 +364,57 @@ export const VendorsPage: React.FC = () => {
               </div>
 
               {/* 3 Metric Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="bg-white p-4 rounded-xl border border-[#e4e6eb] shadow-sm space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-[#657383] uppercase tracking-wider">
-                      Total Principal
-                    </span>
-                    <InfoTooltip
-                      title="Total Principal Funded"
-                      text="Cumulative funds received from this vendor across all batches."
-                      hinglishHelp="Vendor se liya gaya total principal funding amount."
-                      side="top"
-                    />
-                  </div>
-                  <div className="text-lg font-bold font-mono text-[#0a1317]">
-                    {formatINR(selectedVendor.totalPrincipalFundedMinor || 0)}
-                  </div>
-                </div>
-
-                <div className="bg-white p-4 rounded-xl border border-[#e4e6eb] shadow-sm space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-[#657383] uppercase tracking-wider">
-                      Total Repaid
-                    </span>
-                    <InfoTooltip
-                      title="Total Repayments"
-                      text="Total amount paid back to this vendor to date."
-                      hinglishHelp="Vendor ko wapas pay kiya gaya total amount."
-                      side="top"
-                    />
-                  </div>
-                  <div className="text-lg font-bold font-mono text-emerald-700">
-                    {formatINR(selectedVendor.totalRepaidMinor || 0)}
-                  </div>
-                </div>
-
-                <div className="bg-white p-4 rounded-xl border border-[#e4e6eb] shadow-sm space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-[#657383] uppercase tracking-wider">
-                      Balance Due
-                    </span>
-                    <InfoTooltip
-                      title="Current Balance Due"
-                      text="Outstanding liability remaining to be repaid to the vendor."
-                      hinglishHelp="Bacha hua amount jo vendor ko repay karna baaki hai."
-                      side="top"
-                      align="end"
-                    />
-                  </div>
-                  <div className="text-lg font-bold font-mono text-amber-700">
-                    {formatINR(selectedVendor.currentBalanceDueMinor || 0)}
-                  </div>
-                </div>
-              </div>
+              <StatCards
+                variant="footer"
+                className="grid-cols-1 sm:grid-cols-3 lg:grid-cols-3"
+                stats={[
+                  {
+                    icon: TrendingUp,
+                    label: 'Total Principal',
+                    value: formatINR(selectedVendor.totalPrincipalFundedMinor || 0),
+                    caption: 'Cumulative batches',
+                    delta: 'Funded',
+                    deltaColor: 'neutral',
+                    tone: 'blue'
+                  },
+                  {
+                    icon: CheckCircle2,
+                    label: 'Total Repaid',
+                    value: formatINR(selectedVendor.totalRepaidMinor || 0),
+                    caption: 'Settled to date',
+                    delta: 'Paid',
+                    deltaColor: 'lime',
+                    tone: 'emerald'
+                  },
+                  {
+                    icon: AlertTriangle,
+                    label: 'Balance Due',
+                    value: formatINR(selectedVendor.currentBalanceDueMinor || 0),
+                    caption: 'Remaining liability',
+                    delta: BigInt(selectedVendor.currentBalanceDueMinor || 0) > 0n ? 'Payable' : 'Cleared',
+                    deltaColor: BigInt(selectedVendor.currentBalanceDueMinor || 0) > 0n ? 'rose' : 'lime',
+                    tone: 'orange'
+                  }
+                ]}
+              />
 
               {/* Funding Batches Table Card */}
-              <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-sm overflow-hidden">
-                <div className="p-3 border-b border-[#e4e6eb] bg-[#fafbfc] flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Receipt className="w-4 h-4 text-[#0064e0]" />
-                    <h3 className="text-xs font-bold text-[#0a1317] uppercase tracking-wider">
-                      Vendor Funding Batches & Repayments
-                    </h3>
-                  </div>
-                  <span className="text-[11px] text-[#657383] font-mono">
-                    {selectedVendor.fundingBatches?.length || 0} Batches Recorded
-                  </span>
+              <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs overflow-hidden">
+                <div className="p-3 border-b border-[#e4e7eb] bg-[#fafbfc]">
+                  <Divider variant="fill" align="start" contentClassName="flex w-full items-center justify-between gap-2 normal-case tracking-normal">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-[#0f172a] uppercase tracking-wider">
+                      <Receipt className="w-4 h-4 text-[#0064e0]" />
+                      Vendor Funding Batches &amp; Repayments
+                    </span>
+                    <Chip variant="caption" color="gray" className="font-mono">
+                      {selectedVendor.fundingBatches?.length || 0} Batches
+                    </Chip>
+                  </Divider>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-[#f8fafc] text-[#657383] font-semibold text-[11px] uppercase tracking-wider border-b border-[#e4e6eb]">
+                    <thead className="bg-[#f8fafc] text-[#64748b] font-semibold text-[11px] uppercase tracking-wider border-b border-[#e4e7eb]">
                       <tr>
                         <th className="px-4 py-3">Batch Code</th>
                         <th className="px-4 py-3 text-right">Principal</th>
@@ -435,11 +423,11 @@ export const VendorsPage: React.FC = () => {
                         <th className="px-4 py-3 text-center">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f0f2f5] font-mono text-xs">
+                    <tbody className="divide-y divide-[#f1f5f9] font-mono text-xs">
                       {!selectedVendor.fundingBatches || selectedVendor.fundingBatches.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="py-8 text-center text-xs text-[#8595a4] font-sans">
-                            No funding batches recorded for this vendor yet. Click "Record Batch" to fund.
+                          <td colSpan={5} className="py-10 text-center text-xs text-[#64748b] font-sans">
+                            No funding batches recorded for this vendor yet. Click &ldquo;Record Batch&rdquo; to fund.
                           </td>
                         </tr>
                       ) : (
@@ -448,32 +436,27 @@ export const VendorsPage: React.FC = () => {
                           const isCleared = outstanding <= 0n;
 
                           return (
-                            <tr key={b.id} className="hover:bg-[#f8fafc]/80 transition-colors">
-                              <td className="px-4 py-3 font-semibold text-[#0a1317]">
+                            <tr key={b.id} className="hover:bg-[#f8fafc] transition-colors">
+                              <td className="px-4 py-3 font-semibold text-[#0f172a]">
                                 <div>{b.batchCode}</div>
-                                <div className="text-[10px] text-[#8595a4] font-normal font-sans">
+                                <div className="text-[10px] text-[#64748b] font-normal font-sans">
                                   {new Date(b.createdAt).toLocaleDateString()}
                                 </div>
                               </td>
-                              <td className="px-4 py-3 text-right font-bold text-[#0a1317]">
+                              <td className="px-4 py-3 text-right font-bold text-[#0f172a] tabular-nums">
                                 {formatINR(b.principalAmountMinor)}
                               </td>
-                              <td className="px-4 py-3 text-right text-emerald-700 font-bold">
+                              <td className="px-4 py-3 text-right text-emerald-700 font-bold tabular-nums">
                                 {formatINR(b.repaidAmountMinor || 0)}
                               </td>
-                              <td className="px-4 py-3 text-right text-amber-700 font-bold">
+                              <td className="px-4 py-3 text-right text-amber-700 font-bold tabular-nums">
                                 {formatINR(outstanding)}
                               </td>
                               <td className="px-4 py-3 text-center font-sans">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
-                                    isCleared
-                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                                  }`}
-                                >
+                                <Chip variant="bold" color={isCleared ? 'lime' : 'yellow'}>
+                                  <StatusDot color={isCleared ? 'lime' : 'yellow'} />
                                   {isCleared ? 'CLEARED' : 'ACTIVE'}
-                                </span>
+                                </Chip>
                               </td>
                             </tr>
                           );
@@ -485,7 +468,7 @@ export const VendorsPage: React.FC = () => {
               </div>
             </>
           ) : (
-            <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-sm p-12 text-center text-xs text-[#657383]">
+            <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs p-12 text-center text-xs text-[#64748b]">
               Select a vendor from the list to view balances, funding batches, and record repayments.
             </div>
           )}

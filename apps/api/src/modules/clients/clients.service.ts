@@ -297,7 +297,7 @@ export class ClientsService {
       await this.ledgerService.postTransaction({
         organizationId: orgId,
         transactionType: TransactionType.CLIENT_PAYMENT,
-        description: `Client payment receipt from client ${input.clientId} (Ref: ${input.paymentReference})`,
+        description: `Client payment receipt from ${client.name} (Ref: ${input.paymentReference})`,
         referenceEntity: 'CLIENT_PAYMENT',
         referenceId: payment.id,
         entries

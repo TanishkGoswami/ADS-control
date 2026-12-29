@@ -33,6 +33,9 @@ import { AlertDto, formatDateTime } from '@ads-control/shared';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtimeEvent } from '../../lib/realtime';
 import { ConfirmDialog, NotificationModal } from '../../components/ModalDialog';
+import { Chip, StatusDot } from '../../components/badges/chip';
+import { Pagination } from '../../components/pagination/pagination';
+import { Skeleton } from '../../components/skeleton/skeleton';
 
 export const AlertsPage: React.FC = () => {
   const { user: currentUser } = useAuth();
@@ -300,25 +303,23 @@ export const AlertsPage: React.FC = () => {
   }, [filteredAlerts, page, pageSize]);
 
   return (
-    <div className="space-y-3 font-sans pb-12">
+    <div className="space-y-4 font-sans pb-12">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-[#e4e6eb] shadow-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600">
-            <Bell className="w-4 h-4" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#e4e7eb] shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-sm shadow-rose-500/20">
+            <Bell className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-[#0a1317]">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-[15px] font-bold tracking-tight text-[#0f172a]">
                 Alerts &amp; Incidents
               </h1>
-              <span className="text-[11px] font-semibold px-2 py-0.2 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+              <Chip variant="bold" color={totalActiveCount > 0 ? 'rose' : 'lime'}>
+                <StatusDot color={totalActiveCount > 0 ? 'rose' : 'lime'} />
                 {totalActiveCount} Active
-              </span>
+              </Chip>
             </div>
-            <p className="text-[11px] text-[#657383]">
-              Automated alerts for restricted accounts, low balances, and rejected ads.
-            </p>
           </div>
         </div>
 
@@ -326,7 +327,7 @@ export const AlertsPage: React.FC = () => {
           {resolvedCount > 0 && (
             <button
               onClick={handleClearResolved}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-[#f0f2f5] text-[#657383] hover:text-[#0a1317] border border-[#e4e6eb] rounded-lg text-xs font-medium transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#f1f5f9] text-[#64748b] hover:text-[#0f172a] border border-[#e4e7eb] rounded-xl text-xs font-medium transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Clear Resolved ({resolvedCount})</span>
@@ -336,7 +337,7 @@ export const AlertsPage: React.FC = () => {
           <button
             onClick={handleRunEvaluation}
             disabled={isEvaluating}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-lg shadow-xs transition-colors shrink-0 disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors shrink-0 disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isEvaluating ? 'animate-spin' : ''}`} />
             <span>{isEvaluating ? 'Scanning...' : 'Scan Health'}</span>
@@ -345,15 +346,15 @@ export const AlertsPage: React.FC = () => {
       </div>
 
       {/* Clean Category Filter Tabs */}
-      <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-[#e4e6eb] overflow-x-auto shadow-xs text-xs font-medium">
+      <div className="flex items-center gap-1 bg-[#f1f5f9] p-1 rounded-2xl border border-[#e4e7eb] overflow-x-auto text-xs font-medium">
         {[
           { id: 'ALL_ACTIVE', label: 'All Issues', count: totalActiveCount },
-          { id: 'RESTRICTED', label: 'Restricted', count: criticalAccountsCount, dot: 'bg-rose-500' },
-          { id: 'LOW_BALANCE', label: 'Low Balance', count: lowBalanceCount, dot: 'bg-amber-500' },
-          { id: 'AD_REJECTED', label: 'Rejected Ads', count: adsRejectedCount, dot: 'bg-orange-500' },
-          { id: 'PAGE_DISABLED', label: 'Disabled Pages', count: pagesDisabledCount, dot: 'bg-rose-500' },
-          { id: 'DISCONNECTED', label: 'Disconnected', count: disconnectedCount, dot: 'bg-slate-400' },
-          { id: 'RESOLVED', label: 'Resolved', count: resolvedCount, dot: 'bg-emerald-500' }
+          { id: 'RESTRICTED', label: 'Restricted', count: criticalAccountsCount, dot: 'rose' as const },
+          { id: 'LOW_BALANCE', label: 'Low Balance', count: lowBalanceCount, dot: 'yellow' as const },
+          { id: 'AD_REJECTED', label: 'Rejected Ads', count: adsRejectedCount, dot: 'orange' as const },
+          { id: 'PAGE_DISABLED', label: 'Disabled Pages', count: pagesDisabledCount, dot: 'rose' as const },
+          { id: 'DISCONNECTED', label: 'Disconnected', count: disconnectedCount, dot: 'neutral' as const },
+          { id: 'RESOLVED', label: 'Resolved', count: resolvedCount, dot: 'lime' as const }
         ].map((tab) => {
           const isSelected = activeCategory === tab.id;
           return (
@@ -363,22 +364,20 @@ export const AlertsPage: React.FC = () => {
                 setActiveCategory(tab.id);
                 setPage(1);
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl whitespace-nowrap transition-all ${
                 isSelected
-                  ? 'bg-[#0064e0] text-white font-semibold shadow-xs'
-                  : 'text-[#657383] hover:text-[#0a1317] hover:bg-[#f0f2f5]'
+                  ? 'bg-white text-[#0f172a] font-semibold shadow-xs'
+                  : 'text-[#64748b] hover:text-[#0f172a]'
               }`}
             >
-              {tab.dot && !isSelected && (
-                <span className={`w-1.5 h-1.5 rounded-full ${tab.dot}`} />
-              )}
+              {tab.dot ? <StatusDot color={tab.dot} /> : null}
               <span>{tab.label}</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold tabular-nums ${
                   isSelected
-                    ? 'bg-white/20 text-white'
+                    ? 'bg-[#eff6ff] text-[#0052b8]'
                     : tab.count > 0
-                    ? 'bg-[#f0f2f5] text-[#0a1317]'
+                    ? 'bg-white/80 text-[#0f172a]'
                     : 'text-[#94a3b8]'
                 }`}
               >
@@ -390,10 +389,10 @@ export const AlertsPage: React.FC = () => {
       </div>
 
       {/* Main Table Container */}
-      <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs overflow-hidden">
         {/* Compact Search & Status Filter Row */}
-        <div className="p-2.5 border-b border-[#e4e6eb] flex flex-col sm:flex-row items-center justify-between gap-2.5 bg-[#fafbfc]">
-          <div className="relative w-full sm:w-72">
+        <div className="p-3 border-b border-[#e4e7eb] flex flex-col sm:flex-row items-center justify-between gap-2.5 bg-[#fafbfc]">
+          <div className="relative w-full sm:w-80">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" />
             <input
               type="text"
@@ -403,14 +402,14 @@ export const AlertsPage: React.FC = () => {
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e6eb] rounded-lg text-xs text-[#0a1317] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] transition-colors"
+              className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e7eb] rounded-xl text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-2 focus:ring-[#0064e0]/15 transition-colors"
             />
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end text-xs">
+          <div className="flex items-center gap-2.5 w-full sm:w-auto justify-between sm:justify-end text-xs">
             {/* Status Selector */}
             {activeCategory !== 'RESOLVED' && (
-              <div className="flex items-center bg-white border border-[#e4e6eb] rounded-lg p-0.5 text-xs">
+              <div className="flex items-center gap-0.5 bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl p-0.5 text-xs">
                 {[
                   { id: 'ALL', label: 'All Status' },
                   { id: 'OPEN', label: 'Open' },
@@ -422,10 +421,10 @@ export const AlertsPage: React.FC = () => {
                       setStatusFilter(s.id);
                       setPage(1);
                     }}
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
                       statusFilter === s.id
-                        ? 'bg-[#0a1317] text-white font-semibold'
-                        : 'text-[#657383] hover:text-[#0a1317]'
+                        ? 'bg-white text-[#0f172a] font-semibold shadow-xs'
+                        : 'text-[#64748b] hover:text-[#0f172a]'
                     }`}
                   >
                     {s.label}
@@ -434,27 +433,36 @@ export const AlertsPage: React.FC = () => {
               </div>
             )}
 
-            <span className="text-[#657383] text-[11px]">
-              Total: <strong>{filteredAlerts.length}</strong>
-            </span>
+            <Chip variant="caption" color="gray" className="tabular-nums">
+              Total: {filteredAlerts.length}
+            </Chip>
           </div>
         </div>
 
         {/* Minimalist Incident Table */}
         {isLoading ? (
-          <div className="p-12 text-center text-xs text-[#657383]">
-            <div className="w-5 h-5 border-2 border-[#0064e0] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-            Loading incidents...
+          <div aria-busy className="p-4 space-y-3">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3 rounded-xl border border-[#f1f5f9] p-3">
+                <Skeleton shape="rect" className="h-7 w-7 shrink-0" />
+                <div className="flex-1 space-y-1.5">
+                  <Skeleton shape="text" className="h-3.5 w-48" />
+                  <Skeleton shape="text" className="h-3 w-36" />
+                </div>
+                <Skeleton shape="rect" className="h-6 w-28" />
+                <Skeleton shape="rect" className="h-6 w-20" />
+              </div>
+            ))}
           </div>
         ) : filteredAlerts.length === 0 ? (
           <div className="p-12 text-center space-y-2">
-            <div className="w-9 h-9 bg-emerald-50 border border-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
+            <div className="w-10 h-10 bg-emerald-50 border border-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-5 h-5" />
             </div>
-            <div className="text-xs font-bold text-[#0a1317]">
+            <div className="text-xs font-bold text-[#0f172a]">
               No incidents found
             </div>
-            <p className="text-[11px] text-[#657383]">
+            <p className="text-[11px] text-[#64748b]">
               All items in this category are operating smoothly.
             </p>
           </div>
@@ -462,7 +470,7 @@ export const AlertsPage: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="bg-[#fafbfc] border-b border-[#e4e6eb] text-[#657383] text-[11px] font-semibold">
+                <tr className="bg-[#f8fafc] border-b border-[#e4e7eb] text-[#64748b] text-[11px] uppercase tracking-wider font-semibold">
                   <th className="py-2.5 px-3 w-10">Type</th>
                   <th className="py-2.5 px-3">Asset / Target</th>
                   <th className="py-2.5 px-3">Issue &amp; Impact</th>
@@ -470,7 +478,7 @@ export const AlertsPage: React.FC = () => {
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#f0f2f5]">
+              <tbody className="divide-y divide-[#f1f5f9]">
                 {paginatedAlerts.map((alertItem) => {
                   const isRestricted = alertItem.alertType === 'RESTRICTED_ACCOUNT_WITH_FUNDS';
                   const isLowBalance = alertItem.alertType === 'LOW_BALANCE';
@@ -517,10 +525,10 @@ export const AlertsPage: React.FC = () => {
 
                       {/* 2. Asset & Hierarchy */}
                       <td className="py-2.5 px-3 align-top min-w-[180px]">
-                        <div className="font-semibold text-[#0a1317] text-xs">
+                        <div className="font-semibold text-[#0f172a] text-xs">
                           {meta.campaignName || meta.pageName || alertItem.title.replace(/^Low Balance Warning: |^Restricted Account with Stuck Balance: |^Ad\/Campaign Rejected: |^Facebook Page Disabled\/Unpublished: /g, '')}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#657383] mt-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] text-[#64748b] mt-0.5">
                           {meta.portfolioName && (
                             <span className="truncate max-w-[120px]">{meta.portfolioName}</span>
                           )}
@@ -543,18 +551,17 @@ export const AlertsPage: React.FC = () => {
                       <td className="py-2.5 px-3 align-top min-w-[200px]">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {/* Severity Pill */}
-                          <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.2 rounded border ${
-                              isRestricted
-                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          <Chip
+                            variant="caption"
+                            color={
+                              isRestricted || isPageDisabled
+                                ? 'rose'
                                 : isLowBalance
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                ? 'yellow'
                                 : isAdRejected
-                                ? 'bg-orange-50 text-orange-700 border-orange-200'
-                                : isPageDisabled
-                                ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                : 'bg-blue-50 text-[#0064e0] border-blue-200'
-                            }`}
+                                ? 'orange'
+                                : 'blue'
+                            }
                           >
                             {isRestricted
                               ? 'Restricted Account'
@@ -565,38 +572,32 @@ export const AlertsPage: React.FC = () => {
                               : isPageDisabled
                               ? 'Page Disabled'
                               : 'Warning'}
-                          </span>
+                          </Chip>
 
                           {/* Impact amount if available */}
                           {meta.balanceINR && (
-                            <span
-                              className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
-                                isRestricted
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : 'bg-amber-100 text-amber-900'
-                              }`}
+                            <Chip
+                              variant="caption"
+                              color={isRestricted ? 'rose' : 'yellow'}
+                              className="font-mono font-bold tabular-nums"
                             >
                               ₹{meta.balanceINR} {isRestricted ? 'Stuck' : 'Left'}
-                            </span>
+                            </Chip>
                           )}
 
                           {/* Status */}
-                          <span
-                            className={`text-[10px] font-medium px-1.5 py-0.2 rounded ${
-                              isResolved
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : isAcked
-                                ? 'bg-blue-50 text-[#0064e0]'
-                                : 'bg-rose-50 text-rose-700'
-                            }`}
+                          <Chip
+                            variant="caption"
+                            color={isResolved ? 'lime' : isAcked ? 'blue' : 'rose'}
                           >
+                            <StatusDot color={isResolved ? 'lime' : isAcked ? 'blue' : 'rose'} />
                             {isResolved ? 'Resolved' : isAcked ? 'Acked' : 'Open'}
-                          </span>
+                          </Chip>
                         </div>
                       </td>
 
                       {/* 4. Detected Time */}
-                      <td className="py-2.5 px-3 align-top whitespace-nowrap text-[11px] text-[#657383] font-mono">
+                      <td className="py-2.5 px-3 align-top whitespace-nowrap text-[11px] text-[#64748b] font-mono tabular-nums">
                         {formatDateTime(alertItem.createdAt)}
                       </td>
 
@@ -607,7 +608,7 @@ export const AlertsPage: React.FC = () => {
                           {isRestricted && !isResolved && (
                             <button
                               onClick={() => handleReclaimFunds(alertItem)}
-                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
                             >
                               <Lock className="w-3 h-3" />
                               <span>Reclaim</span>
@@ -617,7 +618,7 @@ export const AlertsPage: React.FC = () => {
                           {isLowBalance && !isResolved && (
                             <button
                               onClick={() => navigate('/meta')}
-                              className="px-2.5 py-1 bg-[#0064e0] hover:bg-[#0052b8] text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+                              className="px-2.5 py-1 bg-[#0064e0] hover:bg-[#0052b8] text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
                             >
                               <CreditCard className="w-3 h-3" />
                               <span>Add Funds</span>
@@ -627,7 +628,7 @@ export const AlertsPage: React.FC = () => {
                           {isAdRejected && !isResolved && (
                             <button
                               onClick={() => navigate('/meta')}
-                              className="px-2.5 py-1 bg-orange-600 hover:bg-orange-500 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+                              className="px-2.5 py-1 bg-orange-600 hover:bg-orange-500 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
                             >
                               <ExternalLink className="w-3 h-3" />
                               <span>Review Ad</span>
@@ -637,7 +638,7 @@ export const AlertsPage: React.FC = () => {
                           {isPageDisabled && !isResolved && (
                             <button
                               onClick={() => navigate('/meta')}
-                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors"
                             >
                               <span>Review Page</span>
                             </button>
@@ -646,7 +647,7 @@ export const AlertsPage: React.FC = () => {
                           {isDisconnected && !isResolved && (
                             <button
                               onClick={() => handleReconnectFacebook(alertItem)}
-                              className="px-2.5 py-1 bg-[#0064e0] hover:bg-[#0052b8] text-white rounded text-[11px] font-semibold shadow-2xs transition-colors"
+                              className="px-2.5 py-1 bg-[#0064e0] hover:bg-[#0052b8] text-white rounded-lg text-[11px] font-semibold shadow-2xs transition-colors"
                             >
                               <span>Reconnect</span>
                             </button>
@@ -660,7 +661,7 @@ export const AlertsPage: React.FC = () => {
                                   onClick={() => handleAcknowledge(alertItem.id)}
                                   disabled={actionLoadingId === alertItem.id}
                                   title="Acknowledge incident"
-                                  className="px-2 py-1 bg-white hover:bg-[#f0f2f5] text-[#657383] hover:text-[#0a1317] border border-[#e4e6eb] rounded text-[11px] font-medium transition-colors"
+                                  className="px-2 py-1 bg-white hover:bg-[#f1f5f9] text-[#64748b] hover:text-[#0f172a] border border-[#e4e7eb] rounded-lg text-[11px] font-medium transition-colors"
                                 >
                                   Ack
                                 </button>
@@ -670,7 +671,7 @@ export const AlertsPage: React.FC = () => {
                                 onClick={() => handleResolve(alertItem.id)}
                                 disabled={actionLoadingId === alertItem.id}
                                 title="Mark incident resolved"
-                                className="px-2 py-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-[#e4e6eb] hover:border-emerald-200 rounded text-[11px] font-medium transition-colors"
+                                className="px-2 py-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-[#e4e7eb] hover:border-emerald-200 rounded-lg text-[11px] font-medium transition-colors"
                               >
                                 <Check className="w-3 h-3" />
                               </button>
@@ -686,34 +687,13 @@ export const AlertsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Minimalist Pagination Bar */}
+        {/* BoardUI Pagination Bar */}
         {totalPages > 1 && (
-          <div className="p-2.5 border-t border-[#e4e6eb] flex items-center justify-between bg-[#fafbfc] text-xs text-[#657383]">
-            <span>
+          <div className="p-3 border-t border-[#e4e7eb] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#fafbfc] text-xs text-[#64748b]">
+            <span className="tabular-nums">
               Showing <strong>{(page - 1) * pageSize + 1}</strong> – <strong>{Math.min(page * pageSize, filteredAlerts.length)}</strong> of <strong>{filteredAlerts.length}</strong>
             </span>
-
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="px-2.5 py-1 bg-white border border-[#e4e6eb] rounded text-[11px] font-medium text-[#0a1317] hover:bg-[#f0f2f5] disabled:opacity-40 disabled:hover:bg-white transition-colors flex items-center gap-1"
-              >
-                <ChevronLeft className="w-3 h-3" />
-                <span>Prev</span>
-              </button>
-              <span className="px-2 text-[11px] font-medium">
-                {page} / {totalPages}
-              </span>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="px-2.5 py-1 bg-white border border-[#e4e6eb] rounded text-[11px] font-medium text-[#0a1317] hover:bg-[#f0f2f5] disabled:opacity-40 disabled:hover:bg-white transition-colors flex items-center gap-1"
-              >
-                <span>Next</span>
-                <ChevronRight className="w-3 h-3" />
-              </button>
-            </div>
+            <Pagination page={page} totalPages={totalPages} onChange={setPage} />
           </div>
         )}
       </div>

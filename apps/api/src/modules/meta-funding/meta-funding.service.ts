@@ -535,7 +535,10 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
         ...(query.search ? { OR: [
           { selectedAdAccount: { name: { contains: query.search, mode: 'insensitive' } } },
           { selectedAdAccount: { metaAdAccountId: { contains: query.search } } },
-          { id: { contains: query.search, mode: 'insensitive' } }
+          { id: { contains: query.search, mode: 'insensitive' } },
+          { actor: { name: { contains: query.search, mode: 'insensitive' } } },
+          { actor: { email: { contains: query.search, mode: 'insensitive' } } },
+          { extensionDevice: { name: { contains: query.search, mode: 'insensitive' } } }
         ] } : {})
       };
       const [items, total] = await this.prisma.$transaction([
@@ -543,6 +546,8 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
           where,
           include: {
             selectedAdAccount: true,
+            actor: { select: { id: true, name: true, email: true, role: true } },
+            extensionDevice: { select: { id: true, name: true, version: true } },
             reservation: true,
             events: { orderBy: { sequence: 'asc' }, select: { eventType: true, metadataJson: true, sequence: true } }
           },
@@ -562,7 +567,16 @@ export class MetaFundingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getSession(actor: AuthPrincipal, id: string, db: Tx | PrismaService = this.prisma) {
-    const session = await db.metaTopupSession.findFirst({ where: { id, organizationId: actor.organizationId }, include: { selectedAdAccount: true, reservation: true, events: { orderBy: { sequence: 'asc' } } } });
+    const session = await db.metaTopupSession.findFirst({
+      where: { id, organizationId: actor.organizationId },
+      include: {
+        selectedAdAccount: true,
+        actor: { select: { id: true, name: true, email: true, role: true } },
+        extensionDevice: { select: { id: true, name: true, version: true } },
+        reservation: true,
+        events: { orderBy: { sequence: 'asc' } }
+      }
+    });
     if (!session) throw new NotFoundException('Top-up session not found');
     return this.wire({ ...session, paymentMeta: this.extractPaymentMeta(session.events) });
   }

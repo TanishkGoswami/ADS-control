@@ -4,13 +4,19 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
   BarChart3,
+  Building2,
   Check,
   CheckCircle2,
+  Landmark,
+  Lock,
   Search,
+  Wallet,
   X
 } from 'lucide-react';
 import { CampaignSpendModal } from '../meta/CampaignSpendModal';
 import { HelpGuideButton } from '../../components/HelpGuideButton';
+import { StatCards } from '../../components/dashboard/stat-cards';
+import { RevenueChartCard } from '../../components/dashboard/revenue-chart-card';
 import {
   fetchDashboardMetrics,
   fetchMetaAdAccounts,
@@ -422,44 +428,74 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 4 Clean Summary Numbers */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <CleanMetricCard
-          label="Agency Float"
-          value={formatINR(metrics.agencyFreePoolMinor)}
-          hint="Available pool balance"
-          valueClassName="text-[#0064e0]"
-          loading={isMetricsLoading && !metricsData}
-        />
-        <CleanMetricCard
-          label="Client Wallets"
-          value={formatINR(metrics.totalClientFundsMinor)}
-          hint="Ready to allocate"
-          to="/clients"
-          loading={isMetricsLoading && !metricsData}
-        />
-        <CleanMetricCard
-          label="Vendor Payable"
-          value={formatINR(metrics.totalVendorPayablesMinor)}
-          hint="Outstanding credit"
-          to={canAccessFinance ? '/vendors' : undefined}
-          loading={isMetricsLoading && !metricsData}
-        />
-        <CleanMetricCard
-          label="Locked in Restricted"
-          value={formatINR(metrics.totalLockedFundsMinor)}
-          hint={
-            !isUserFinance
+      {/* BoardUI Footer Stat Cards */}
+      <StatCards
+        variant="footer"
+        stats={[
+          {
+            icon: Landmark,
+            tone: 'blue',
+            label: 'Agency Float',
+            value: formatINR(metrics.agencyFreePoolMinor),
+            caption: 'Available pool balance',
+            delta: 'Pool',
+            deltaColor: 'neutral',
+            loading: isMetricsLoading && !metricsData,
+          },
+          {
+            icon: Wallet,
+            tone: 'emerald',
+            label: 'Client Wallets',
+            value: formatINR(metrics.totalClientFundsMinor),
+            caption: 'Ready to allocate',
+            delta: 'Active',
+            deltaColor: 'lime',
+            to: '/clients',
+            loading: isMetricsLoading && !metricsData,
+          },
+          {
+            icon: Building2,
+            tone: 'purple',
+            label: 'Vendor Payable',
+            value: formatINR(metrics.totalVendorPayablesMinor),
+            caption: 'Outstanding credit',
+            delta: 'Credit',
+            deltaColor: 'neutral',
+            to: canAccessFinance ? '/vendors' : undefined,
+            loading: isMetricsLoading && !metricsData,
+          },
+          {
+            icon: Lock,
+            tone: lockedMinor > 0n ? 'pink' : 'orange',
+            label: 'Locked in Restricted',
+            value: formatINR(metrics.totalLockedFundsMinor),
+            caption: !isUserFinance
               ? stuckAccounts.length > 0
                 ? `${stuckAccounts.length} account${stuckAccounts.length === 1 ? '' : 's'} with balance`
                 : 'No stuck funds'
-              : 'On restricted accounts'
-          }
-          to={!isUserFinance ? '/meta' : '/reconciliation'}
-          valueClassName={lockedMinor > 0n ? 'text-rose-600' : 'text-[#111827]'}
-          loading={isMetricsLoading && !metricsData}
+              : 'On restricted accounts',
+            delta: lockedMinor > 0n || stuckAccounts.length > 0 ? `${stuckAccounts.length} flagged` : 'Clear',
+            deltaColor: lockedMinor > 0n || stuckAccounts.length > 0 ? 'rose' : 'lime',
+            to: !isUserFinance ? '/meta' : '/reconciliation',
+            loading: isMetricsLoading && !metricsData,
+          },
+        ]}
+      />
+
+      {/* BoardUI Revenue / Balance Chart Card (live ad accounts data) */}
+      {!isUserFinance && activeAccounts.length > 0 && (
+        <RevenueChartCard
+          title="Ad Account Balance vs Allocated Funds"
+          currentLabel="Available Balance"
+          previousLabel="Allocated Funds"
+          comparisonSuffix="allocated"
+          data={activeAccounts.slice(0, 10).map((acc: any) => ({
+            label: String(acc.name || acc.metaAdAccountId || 'Account').slice(0, 12),
+            current: Math.round(Number(acc.currentTrackedBalanceMinor || 0) / 100),
+            previous: Math.round(Number(acc.allocatedFundsMinor || 0) / 100),
+          }))}
         />
-      </div>
+      )}
 
       {/* Clean 2-Card Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

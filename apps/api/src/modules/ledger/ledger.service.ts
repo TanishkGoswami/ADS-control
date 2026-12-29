@@ -157,7 +157,7 @@ export class LedgerService {
     const cacheKey = `ledger:transactions:${orgId}:${limit}`;
 
     return this.cache.wrap(cacheKey, async () => {
-      return this.prisma.financialLedgerTransaction.findMany({
+      const transactions = await this.prisma.financialLedgerTransaction.findMany({
         where: { organizationId: orgId },
         orderBy: { postedAt: 'desc' },
         take: limit,
@@ -166,6 +166,35 @@ export class LedgerService {
             include: { account: true }
           }
         }
+      });
+
+      const clientUuidRegex = /from client ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+      const clientIds = Array.from(
+        new Set(
+          transactions
+            .map((tx) => tx.description?.match(clientUuidRegex)?.[1])
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+
+      if (clientIds.length === 0) {
+        return transactions;
+      }
+
+      const clients = await this.prisma.client.findMany({
+        where: { organizationId: orgId, id: { in: clientIds } },
+        select: { id: true, name: true }
+      });
+      const clientNameMap = new Map(clients.map((c) => [c.id, c.name]));
+
+      return transactions.map((tx) => {
+        const match = tx.description?.match(clientUuidRegex);
+        const clientName = match ? clientNameMap.get(match[1]) : undefined;
+        if (!clientName || !match) return tx;
+        return {
+          ...tx,
+          description: tx.description.replace(match[0], `from ${clientName}`)
+        };
       });
     }, 300);
   }

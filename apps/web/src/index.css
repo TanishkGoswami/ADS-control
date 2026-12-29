@@ -158,3 +158,39 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* BoardUI Skeleton shimmer wave */
+.bui-skeleton {
+  overflow: hidden;
+}
+.bui-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  animation: bui-skeleton-wave 1.5s ease-in-out infinite;
+}
+@keyframes bui-skeleton-wave {
+  100% {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bui-skeleton::after {
+    animation: none;
+  }
+  .bui-skeleton {
+    animation: bui-skeleton-pulse 1.6s ease-in-out infinite;
+  }
+}
+@keyframes bui-skeleton-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}

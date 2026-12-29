@@ -582,6 +582,14 @@ export const fetchLedgerTransactions = async (): Promise<FinancialLedgerTransact
           transactionId: e.transactionId,
           accountId: e.accountId,
           accountName: e.account?.accountCode || 'ACCOUNT',
+          account: e.account
+            ? {
+                id: e.account.id,
+                accountCode: e.account.accountCode,
+                name: e.account.name,
+                accountType: e.account.accountType,
+              }
+            : undefined,
           entryType: e.entryType,
           amountMinor: e.amountMinor?.toString() || '0',
           currencyCode: e.currencyCode,
@@ -669,6 +677,12 @@ export interface AuditLogDto {
   id: string;
   organizationId: string;
   actorUserId?: string;
+  actor?: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+  } | null;
   action: string;
   entityType: string;
   entityId: string;

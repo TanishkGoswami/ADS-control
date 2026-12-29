@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Plus, CreditCard, UserPlus, Download, RefreshCw, Info, Layers, Receipt, Sliders, Edit3, Trash2, AlertTriangle } from 'lucide-react';
+import { Users, Plus, CreditCard, UserPlus, Download, RefreshCw, Info, Layers, Receipt, Sliders, Edit3, Trash2, AlertTriangle, Search, Mail, Phone, Wallet, ShieldCheck } from 'lucide-react';
 import {
   fetchClients,
   createClientApi,
@@ -17,6 +17,10 @@ import { ClientPortalSettings } from '../client-portal/ClientPortalSettings';
 import { HelpGuideButton } from '../../components/HelpGuideButton';
 import { useAuth } from '../auth/AuthContext';
 import { InfoTooltip } from '../../components/InfoTooltip';
+import { Chip, StatusDot } from '../../components/badges/chip';
+import { Divider } from '../../components/divider/divider';
+import { Meter } from '../../components/meter/meter';
+import { Skeleton, SkeletonText } from '../../components/skeleton/skeleton';
 
 export const ClientsPage: React.FC = () => {
   const { user } = useAuth();
@@ -27,6 +31,7 @@ export const ClientsPage: React.FC = () => {
   const [selectedClient, setSelectedClient] = useState<ClientDto | null>(null);
   const [adAccounts, setAdAccounts] = useState<AdAccountDto[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [clientSearch, setClientSearch] = useState('');
   const [showOnboardModal, setShowOnboardModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showAllocateModal, setShowAllocateModal] = useState(false);
@@ -340,27 +345,40 @@ export const ClientsPage: React.FC = () => {
     );
   };
 
+  const filteredClients = clients.filter((client) => {
+    const q = clientSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [client.name, client.companyName, client.clientReference, client.email]
+      .some((val) => String(val || '').toLowerCase().includes(q));
+  });
+  const activeClientsCount = clients.filter((c) => c.status === 'ACTIVE').length;
+  const totalWalletMinor = clients.reduce((sum, c) => sum + Number(c.walletBalanceMinor || 0), 0);
+  const totalAllocatedMinor = clients.reduce((sum, c) => sum + Number(c.totalAllocatedMinor || 0), 0);
+  const getInitials = (name?: string) => {
+    const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
+    return ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'C';
+  };
+
   return (
-    <div className="space-y-3 pb-8">
-      {formError && !showAllocateModal && !showPaymentModal && <div role="alert" className="fixed right-4 top-16 z-[70] max-w-sm border border-rose-200 bg-white px-3 py-2 text-xs text-rose-700 shadow-lg"><div className="flex items-start justify-between gap-3"><span>{formError}</span><button type="button" onClick={() => setFormError('')} aria-label="Dismiss error">×</button></div></div>}
+    <div className="space-y-4 pb-8">
+      {formError && !showAllocateModal && !showPaymentModal && <div role="alert" className="fixed right-4 top-16 z-[70] max-w-sm rounded-lg border border-rose-200 bg-white px-3.5 py-2.5 text-xs text-rose-700 shadow-lg"><div className="flex items-start justify-between gap-3"><span>{formError}</span><button type="button" onClick={() => setFormError('')} aria-label="Dismiss error">×</button></div></div>}
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#0064e0]" />
-            <span>Clients</span>
+          <h1 className="text-lg font-bold text-[#0f172a] tracking-tight flex items-center gap-2">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#e8f1fd] text-[#0064e0]">
+              <Users className="w-4 h-4" />
+            </span>
+            <span>Clients &amp; Wallets</span>
             <HelpGuideButton guideId="clients" />
           </h1>
-          <p className="text-[11px] text-[#64748b] mt-0.5">
-            Manage client access and ad budgets.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => loadData(false)}
             disabled={isLoading}
-            className="meta-btn-ghost flex items-center gap-1.5"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#f8fafc] hover:border-[#cbd5e1] disabled:opacity-50"
             title="Refresh clients list"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -370,7 +388,7 @@ export const ClientsPage: React.FC = () => {
           <button
             onClick={handleExportClients}
             disabled={clients.length === 0}
-            className="meta-btn-ghost flex items-center gap-1.5"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#f8fafc] hover:border-[#cbd5e1] disabled:opacity-50"
             title="Export clients data to CSV"
           >
             <Download className="w-3.5 h-3.5 text-[#64748b]" />
@@ -379,119 +397,292 @@ export const ClientsPage: React.FC = () => {
 
           <button
             onClick={() => setShowOnboardModal(true)}
-            className="meta-btn-secondary flex items-center gap-1.5"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0064e0] px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#0052b8]"
           >
             <UserPlus className="w-3.5 h-3.5" />
             <span>Add client</span>
           </button>
-
-
         </div>
       </div>
 
+      {/* Compact KPI Strip */}
+      {!isLoading && clients.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-[#e4e7eb] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+            <div className="text-[11px] font-medium text-[#64748b]">Total clients</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-lg font-bold text-[#0f172a] tabular-nums">{clients.length}</span>
+              <span className="text-[11px] font-medium text-emerald-700">{activeClientsCount} active</span>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#e4e7eb] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+            <div className="text-[11px] font-medium text-[#64748b]">Total wallet balance</div>
+            <div className="mt-1 text-lg font-bold text-[#0f172a] tabular-nums">{formatINR(BigInt(totalWalletMinor))}</div>
+          </div>
+          <div className="rounded-xl border border-[#e4e7eb] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+            <div className="text-[11px] font-medium text-[#64748b]">Allocated ad budgets</div>
+            <div className="mt-1 text-lg font-bold text-[#0f172a] tabular-nums">{formatINR(BigInt(totalAllocatedMinor))}</div>
+          </div>
+          <div className="rounded-xl border border-[#e4e7eb] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+            <Meter
+              variant="bar"
+              size="sm"
+              tone="accent"
+              label="Budget deployment"
+              value={totalWalletMinor + totalAllocatedMinor > 0 ? Math.round((totalAllocatedMinor / (totalWalletMinor + totalAllocatedMinor)) * 100) : 0}
+              maxValue={100}
+              valueLabel={`${totalWalletMinor + totalAllocatedMinor > 0 ? Math.round((totalAllocatedMinor / (totalWalletMinor + totalAllocatedMinor)) * 100) : 0}%`}
+              description={`${adAccounts.length} connected ad accounts`}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Main Grid: Client List & Detail View */}
+      {!isLoading && clients.length > 0 && <Divider variant="single" align="start">Client workspace</Divider>}
       {isLoading ? (
-        <div className="p-8 text-center bg-white border border-[#d9e0e8] rounded-none text-xs text-[#64748b] font-mono">
-          Loading client accounts & wallets...
+        <div aria-busy className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="rounded-xl border border-[#e4e7eb] bg-white p-4 space-y-2">
+                <Skeleton shape="text" className="h-3 w-24" />
+                <Skeleton shape="text" className="h-6 w-28" />
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-4 xl:col-span-3 rounded-xl border border-[#e4e7eb] bg-white p-3 space-y-3">
+              <Skeleton shape="text" className="h-8 w-full" />
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center gap-2.5 p-2">
+                  <Skeleton shape="circle" className="h-8 w-8 shrink-0" />
+                  <div className="flex-1 space-y-1.5">
+                    <Skeleton shape="text" className="h-3 w-28" />
+                    <Skeleton shape="text" className="h-2.5 w-16" />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="lg:col-span-8 xl:col-span-9 rounded-xl border border-[#e4e7eb] bg-white p-5 space-y-5">
+              <div className="flex items-center gap-3">
+                <Skeleton shape="rect" className="h-11 w-11 shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton shape="text" className="h-4 w-44" />
+                  <Skeleton shape="text" className="h-3 w-28" />
+                </div>
+              </div>
+              <SkeletonText lines={3} />
+              <Skeleton className="h-32 w-full" />
+            </div>
+          </div>
         </div>
       ) : clients.length === 0 ? (
-        <div className="p-8 text-center bg-white border border-[#d9e0e8] rounded-none space-y-3">
-          <div className="text-xs font-bold text-[#0a1317]">No clients onboarded yet</div>
-          <p className="text-[11px] text-[#64748b] max-w-sm mx-auto">
-            Add your first client to get started.
+        <div className="p-12 text-center bg-white border border-[#e4e7eb] rounded-xl space-y-3 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#e8f1fd] text-[#0064e0]">
+            <Users className="h-5 w-5" />
+          </div>
+          <div className="text-sm font-semibold text-[#0f172a]">No clients onboarded yet</div>
+          <p className="text-xs text-[#64748b] max-w-sm mx-auto">
+            Add your first client to manage portal logins, shared campaigns, and ad budgets.
           </p>
           <button
             onClick={() => setShowOnboardModal(true)}
-            className="meta-btn-buy text-xs"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0064e0] px-4 text-xs font-semibold text-white hover:bg-[#0052b8]"
           >
+            <UserPlus className="w-3.5 h-3.5" />
             Add client
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-          {/* Left Column: Client List */}
-          <div className="rounded-none bg-white border border-[#d9e0e8] p-2.5 space-y-2">
-            <h2 className="px-2 pt-1 text-sm font-semibold text-slate-700">Clients ({clients.length})</h2>
-            <ul className="divide-y divide-slate-100">
-              {clients.map((client) => {
-                const isSelected = selectedClient?.id === client.id;
-                return (
-                  <li key={client.id}>
-                    <button type="button" aria-pressed={isSelected} onClick={() => setSelectedClient(client)}
-                      className={`w-full rounded px-3 py-2 text-left ${isSelected ? 'bg-blue-50 text-[#0058c4]' : 'hover:bg-slate-50'}`}>
-                      <span className="block truncate text-sm font-semibold">{client.name}</span>
-                      <span className="block truncate text-xs text-slate-600">{client.companyName || client.clientReference}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Left Column: Client Directory */}
+          <div className="lg:col-span-4 xl:col-span-3 rounded-xl bg-white border border-[#e4e7eb] shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
+            <div className="border-b border-[#eef1f4] bg-[#fafbfc] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-[#64748b]">Clients</h2>
+                <Chip variant="bold" color="blue" className="tabular-nums">
+                  {filteredClients.length}
+                </Chip>
+              </div>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" />
+                <input
+                  type="text"
+                  value={clientSearch}
+                  onChange={(e) => setClientSearch(e.target.value)}
+                  placeholder="Search clients..."
+                  className="h-8 w-full rounded-lg border border-[#d9e0e8] bg-white pl-8 pr-2.5 text-xs text-[#0f172a] placeholder:text-[#94a3b8] outline-none transition-colors focus:border-[#0064e0] focus:ring-2 focus:ring-[#0064e0]/15"
+                />
+              </div>
+            </div>
+
+            {filteredClients.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[#64748b]">No matching clients found.</div>
+            ) : (
+              <ul className="divide-y divide-[#f1f5f9] p-1.5 space-y-0.5">
+                {filteredClients.map((client) => {
+                  const isSelected = selectedClient?.id === client.id;
+                  const statusDot =
+                    client.status === 'ACTIVE'
+                      ? 'bg-emerald-500'
+                      : client.status === 'SUSPENDED'
+                        ? 'bg-rose-500'
+                        : 'bg-amber-500';
+                  return (
+                    <li key={client.id}>
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedClient(client)}
+                        className={`w-full rounded-lg px-2.5 py-2.5 text-left transition-all ${
+                          isSelected
+                            ? 'bg-[#eff6ff] ring-1 ring-inset ring-[#bfdbfe]'
+                            : 'hover:bg-[#f8fafc]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                              isSelected ? 'bg-[#0064e0] text-white' : 'bg-[#f1f5f9] text-[#475569]'
+                            }`}
+                          >
+                            {getInitials(client.name)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className={`truncate text-xs font-semibold ${isSelected ? 'text-[#0052b8]' : 'text-[#0f172a]'}`}>
+                                {client.name}
+                              </span>
+                              <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} title={client.status} />
+                            </div>
+                            <div className="truncate text-[11px] text-[#64748b]">
+                              {client.companyName || client.clientReference}
+                            </div>
+                            <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                              <span className="font-mono text-[#64748b]">{client.clientReference}</span>
+                              <span className="font-semibold text-[#0f172a] tabular-nums">
+                                {formatINR(BigInt(Number(client.walletBalanceMinor || 0)))}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
           {/* Right Column: Selected Client Deep Dive */}
           {selectedClient && (
-            <div className="lg:col-span-2 rounded-none bg-white border border-[#d9e0e8] p-3 space-y-3">
-              {/* Client Overview Card */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-none bg-[#f5f6f7] border border-[#d9e0e8]">
-                <div>
-                  <div className="flex items-center flex-wrap gap-1.5">
-                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-none bg-blue-50 text-[#0064e0] border border-blue-200">
-                      {selectedClient.clientReference}
-                    </span>
-                    <h2 className="text-sm font-bold text-[#0a1317]">{selectedClient.name}</h2>
-                    {selectedClient.companyName && (
-                      <span className="text-xs text-[#64748b] font-normal">({selectedClient.companyName})</span>
-                    )}
-                    <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
-                      selectedClient.status === 'ACTIVE'
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : selectedClient.status === 'SUSPENDED'
-                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                        : 'bg-amber-50 text-amber-700 border border-amber-200'
-                    }`}>
-                      {selectedClient.status}
-                    </span>
+            <div className="lg:col-span-8 xl:col-span-9 rounded-xl bg-white border border-[#e4e7eb] shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
+              {/* Client Hero Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#e4e7eb] bg-gradient-to-r from-[#f8fafc] to-white px-5 py-4">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0064e0] text-sm font-bold text-white shadow-sm">
+                    {getInitials(selectedClient.name)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <h2 className="text-base font-bold text-[#0f172a] truncate">{selectedClient.name}</h2>
+                      <Chip variant="caption" color="blue" className="font-mono font-semibold">
+                        {selectedClient.clientReference}
+                      </Chip>
+                      <Chip
+                        variant="bold"
+                        color={
+                          selectedClient.status === 'ACTIVE'
+                            ? 'lime'
+                            : selectedClient.status === 'SUSPENDED'
+                              ? 'rose'
+                              : 'yellow'
+                        }
+                      >
+                        <StatusDot
+                          color={
+                            selectedClient.status === 'ACTIVE'
+                              ? 'lime'
+                              : selectedClient.status === 'SUSPENDED'
+                                ? 'rose'
+                                : 'yellow'
+                          }
+                        />
+                        {selectedClient.status}
+                      </Chip>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#64748b]">
+                      {selectedClient.companyName && <span>{selectedClient.companyName}</span>}
+                      {selectedClient.email && (
+                        <span className="inline-flex items-center gap-1">
+                          <Mail className="h-3 w-3" />
+                          {selectedClient.email}
+                        </span>
+                      )}
+                      {selectedClient.phone && (
+                        <span className="inline-flex items-center gap-1">
+                          <Phone className="h-3 w-3" />
+                          {selectedClient.phone}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <p className="text-[11px] text-[#64748b] mt-0.5">
-                    {[selectedClient.email, selectedClient.phone].filter(Boolean).join(' · ')}
-                  </p>
                 </div>
 
-                <div className="flex items-center flex-wrap gap-1.5">
+                <div className="flex items-center flex-wrap gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => openEditClient(selectedClient)}
-                    className="meta-btn-secondary text-xs flex items-center gap-1 hover:text-[#0064e0] hover:border-[#0064e0]"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:border-[#0064e0] hover:text-[#0064e0]"
                     title="Edit client info"
                   >
-                    <Edit3 className="w-3 h-3 text-[#0064e0]" />
+                    <Edit3 className="w-3.5 h-3.5" />
                     <span>Edit</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => openDeleteClient(selectedClient)}
-                    className="meta-btn-secondary text-xs flex items-center gap-1 hover:text-rose-700 hover:border-rose-300"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50"
                     title="Delete client"
                   >
-                    <Trash2 className="w-3 h-3 text-rose-600" />
+                    <Trash2 className="w-3.5 h-3.5" />
                     <span>Delete</span>
                   </button>
                 </div>
               </div>
 
               {canManagePortal && (
-                <nav aria-label="Client details" className="flex gap-5 border-b border-[#d9e0e8] px-1">
-                  <button type="button" aria-pressed={showPortal} onClick={() => setView('portal')}
-                    className={`border-b-2 px-2 py-2 text-sm font-semibold ${showPortal ? 'border-[#0064e0] text-[#0064e0]' : 'border-transparent text-slate-600'}`}>
+                <nav aria-label="Client details" className="flex gap-1 border-b border-[#e4e7eb] bg-[#fafbfc] px-4 pt-2">
+                  <button
+                    type="button"
+                    aria-pressed={showPortal}
+                    onClick={() => setView('portal')}
+                    className={`inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      showPortal
+                        ? 'border-[#0064e0] bg-white text-[#0064e0]'
+                        : 'border-transparent text-[#64748b] hover:text-[#0f172a]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
                     Client portal
                   </button>
-                  <button type="button" aria-pressed={!showPortal} onClick={() => setView('funding')}
-                    className={`border-b-2 px-2 py-2 text-sm font-semibold ${!showPortal ? 'border-[#0064e0] text-[#0064e0]' : 'border-transparent text-slate-600'}`}>
+                  <button
+                    type="button"
+                    aria-pressed={!showPortal}
+                    onClick={() => setView('funding')}
+                    className={`inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      !showPortal
+                        ? 'border-[#0064e0] bg-white text-[#0064e0]'
+                        : 'border-transparent text-[#64748b] hover:text-[#0f172a]'
+                    }`}
+                  >
+                    <Wallet className="h-3.5 w-3.5" />
                     Payments &amp; budgets
                   </button>
                 </nav>
               )}
 
+              <div className="p-4 space-y-4">
               {showPortal ? (
                 <ClientPortalSettings key={selectedClient.id} clientId={selectedClient.id} clientEmail={selectedClient.email ?? ''} />
               ) : <>
@@ -749,6 +940,7 @@ export const ClientsPage: React.FC = () => {
                 )}
               </div>
               </>}
+              </div>
             </div>
           )}
         </div>

@@ -31,6 +31,13 @@ import {
 } from 'lucide-react';
 import { CampaignSpendModal } from './CampaignSpendModal';
 import { HelpGuideButton } from '../../components/HelpGuideButton';
+import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from '../../components/drawer/drawer';
+import { Chip, StatusDot } from '../../components/badges/chip';
+import { Divider } from '../../components/divider/divider';
+import { LinkButton } from '../../components/buttons/link-button';
+import { Meter } from '../../components/meter/meter';
+import { Pagination } from '../../components/pagination/pagination';
+import { TreeView, TreeViewItem } from '../../components/tree-view/tree-view';
 import {
   fetchMetaAdAccounts,
   triggerMetaSyncApi,
@@ -58,6 +65,7 @@ export const MetaAssetsPage: React.FC = () => {
   const [teamMembers, setTeamMembers] = useState<UserProfileDto[]>([]);
   const [selectedManagerId, setSelectedManagerId] = useState<string>('ALL');
   const [expandedAccounts, setExpandedAccounts] = useState<Record<string, boolean>>({});
+  const [drawerAccountId, setDrawerAccountId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lockingId, setLockingId] = useState<string | null>(null);
@@ -880,7 +888,7 @@ export const MetaAssetsPage: React.FC = () => {
                 </tr>
               ) : (
                 visibleAccounts.map((account) => {
-                  const isExpanded = !!expandedAccounts[account.id];
+                  const isExpanded = drawerAccountId === account.id;
                   const isRestricted = account.normalizedStatus === 'RESTRICTED';
                   const isLocking = lockingId === account.id;
 
@@ -890,7 +898,7 @@ export const MetaAssetsPage: React.FC = () => {
                         <td className="py-3 px-3.5">
                           <div className="flex items-center gap-2.5">
                             <button
-                              onClick={() => setExpandedAccounts((prev) => ({ ...prev, [account.id]: !prev[account.id] }))}
+                              onClick={() => setDrawerAccountId(isExpanded ? null : account.id)}
                               className="p-1 text-[#94a3b8] hover:text-[#0f172a] rounded-[4px] hover:bg-white transition-colors shrink-0"
                               aria-label={isExpanded ? 'Collapse account' : 'Expand account'}
                             >
@@ -977,274 +985,18 @@ export const MetaAssetsPage: React.FC = () => {
                               <BarChart3 className="w-3 h-3" />
                               <span>Campaigns</span>
                             </button>
-                            <button
-                              onClick={() => setExpandedAccounts((prev) => ({ ...prev, [account.id]: !prev[account.id] }))}
-                              className="text-xs text-[#0064e0] hover:text-[#0052b8] hover:underline font-semibold px-2 py-1"
+                            <LinkButton
+                              size="xs"
+                              onClick={() => setDrawerAccountId(isExpanded ? null : account.id)}
+                              className="px-2 py-1"
                             >
                               {isExpanded ? 'Hide' : 'Details'}
-                            </button>
+                            </LinkButton>
                           </div>
                         </td>
                       </tr>
 
-                      {/* Expanded Account Details & Flow Hierarchy Drawer */}
-                      {isExpanded && (() => {
-                        const rawActId = String(account.metaAdAccountId || '').replace(/^act_/, '');
-                        const bizId = account.businessPortfolio?.metaBusinessId;
-                        const adsManagerUrl = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${rawActId}`;
-                        const billingUrl = `https://business.facebook.com/ads/manager/billing_history/summary/?act=${rawActId}`;
-                        const portfolioUrl = bizId
-                          ? `https://business.facebook.com/settings/ad-accounts/${rawActId}?business_id=${bizId}`
-                          : `https://business.facebook.com/settings/ad-accounts/${rawActId}`;
-                        const connectionInfo = account.businessPortfolio?.metaConnection;
-                        const assignedUser = account.userAccess?.[0]?.user || connectionInfo?.user;
-
-                        return (
-                          <tr className="bg-[#f8fafc]/90 border-b border-[#eaedf1]">
-                            <td colSpan={6} className="p-4 space-y-3">
-                              {/* 1. Visual Hierarchy & Flow Diagram */}
-                              <div className="bg-white rounded-[5px] border border-[#eaedf1] p-3.5 shadow-sm space-y-2.5">
-                                <div className="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-[#f1f5f9]">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs font-bold text-[#0f172a] uppercase tracking-wider">
-                                      Asset Flow & Account Origin Pipeline
-                                    </span>
-                                    <span className="text-[10px] font-medium text-[#64748b] bg-[#f8fafc] px-2 py-0.5 rounded-[4px] border border-[#eaedf1]">
-                                      Facebook Profile ➔ Portfolio ➔ Ad Account
-                                    </span>
-                                  </div>
-
-                                  {/* Quick External Links */}
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <a
-                                      href={adsManagerUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-[#0064e0] hover:bg-[#0052b8] rounded-[5px] shadow-sm transition-all"
-                                      title="Open this account directly in Facebook Ads Manager"
-                                    >
-                                      <ExternalLink className="w-3.5 h-3.5" />
-                                      <span>Open in Ads Manager</span>
-                                    </a>
-
-                                    <a
-                                      href={billingUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#334155] bg-white hover:bg-[#f8fafc] border border-[#e2e8f0] rounded-[5px] shadow-sm transition-all"
-                                      title="Open Billing & Payment methods in Meta"
-                                    >
-                                      <CreditCard className="w-3.5 h-3.5 text-[#64748b]" />
-                                      <span>Billing & Invoices</span>
-                                    </a>
-
-                                    {portfolioUrl && (
-                                      <a
-                                        href={portfolioUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#334155] bg-white hover:bg-[#f8fafc] border border-[#e2e8f0] rounded-[5px] shadow-sm transition-all"
-                                        title="Open Business Settings for this portfolio"
-                                      >
-                                        <Building2 className="w-3.5 h-3.5 text-[#64748b]" />
-                                        <span>Business Settings</span>
-                                      </a>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* Connected Node Pipeline */}
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-stretch">
-                                  {/* Node 1: Facebook Profile */}
-                                  <div className="p-3 bg-[#f8fafc] rounded-[5px] border border-[#eaedf1] flex items-start gap-2.5">
-                                    <div className="w-8 h-8 rounded-[5px] bg-blue-50 border border-blue-200/60 flex items-center justify-center text-[#0064e0] shrink-0 mt-0.5">
-                                      <UserCheck className="w-4 h-4" />
-                                    </div>
-                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                      <div className="text-[10px] font-semibold text-[#64748b] uppercase tracking-wider">
-                                        1. Connected Facebook Profile
-                                      </div>
-                                      <div className="text-xs font-bold text-[#0f172a] truncate" title={connectionInfo?.internalName || (connectionInfo?.externalContextId ? `FB: ${connectionInfo.externalContextId}` : 'Primary Master Connection')}>
-                                        {connectionInfo?.internalName || (connectionInfo?.externalContextId ? `FB: ${connectionInfo.externalContextId}` : 'Primary Master Connection')}
-                                      </div>
-                                      {assignedUser && (
-                                        <div className="text-[10px] font-medium text-[#0064e0] bg-blue-50/80 px-1.5 py-0.5 rounded w-fit border border-blue-200/50 mt-1">
-                                          Assigned: {assignedUser.name}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Node 2: Business Portfolio */}
-                                  <div className="p-3 bg-[#f8fafc] rounded-[5px] border border-[#eaedf1] flex items-start gap-2.5">
-                                    <div className="w-8 h-8 rounded-[5px] bg-purple-50 border border-purple-200/60 flex items-center justify-center text-purple-600 shrink-0 mt-0.5">
-                                      <Building2 className="w-4 h-4" />
-                                    </div>
-                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                      <div className="text-[10px] font-semibold text-[#64748b] uppercase tracking-wider">
-                                        2. Business Portfolio
-                                      </div>
-                                      <div className="text-xs font-bold text-[#0f172a] truncate flex items-center gap-1.5 flex-wrap" title={account.businessPortfolio?.name || 'Standalone Portfolio'}>
-                                        <span>{account.businessPortfolio?.name || 'Standalone Portfolio'}</span>
-                                        {bizId && (
-                                          <span className="text-[11px] font-normal text-[#64748b] font-mono">
-                                            (MB: {bizId})
-                                          </span>
-                                        )}
-                                      </div>
-                                      {portfolioUrl && (
-                                        <a
-                                          href={portfolioUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 text-[11px] text-[#0064e0] hover:underline font-medium mt-1"
-                                        >
-                                          <span>Manage in Meta Business Suite</span>
-                                          <ExternalLink className="w-2.5 h-2.5" />
-                                        </a>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Node 3: Target Ad Account */}
-                                  <div className="p-3 bg-[#f8fafc] rounded-[5px] border border-[#eaedf1] flex items-start gap-2.5">
-                                    <div className="w-8 h-8 rounded-[5px] bg-emerald-50 border border-emerald-200/60 flex items-center justify-center text-emerald-600 shrink-0 mt-0.5">
-                                      <Target className="w-4 h-4" />
-                                    </div>
-                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                      <div className="text-[10px] font-semibold text-[#64748b] uppercase tracking-wider">
-                                        3. Target Ad Account
-                                      </div>
-                                      <div className="text-xs font-bold text-[#0f172a] truncate" title={account.name}>
-                                        {account.name}
-                                      </div>
-                                      <a
-                                        href={adsManagerUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] text-[#0064e0] hover:underline font-medium mt-1"
-                                      >
-                                        <span>Direct Ads Manager Link</span>
-                                        <ExternalLink className="w-2.5 h-2.5" />
-                                      </a>
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* 2. Three Deep Dive Details Cards */}
-                              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                                {/* Card A: Metadata & Graph API Status */}
-                                <div className="bg-white p-3.5 rounded-[5px] border border-[#eaedf1] space-y-2">
-                                  <span className="text-[11px] text-[#64748b] font-bold uppercase tracking-wider block border-b border-[#f1f5f9] pb-1">
-                                    Account Health & Graph Metadata
-                                  </span>
-                                  <div className="text-xs space-y-1.5 text-[#334155]">
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Meta Delivery Status:</span>
-                                      <span className={`font-semibold ${isRestricted ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                        {isRestricted ? 'Restricted / Disabled' : 'Active (Running)'} (Code: {account.rawMetaStatus || '1'})
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Ads Delivery Capability:</span>
-                                      <span className="font-semibold text-[#0f172a]">{account.canRunAds ? 'Enabled' : 'Blocked by Meta'}</span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Configured Timezone:</span>
-                                      <span className="font-semibold text-[#0f172a]">{account.timezoneName || 'Asia/Kolkata'}</span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Last Status Sync:</span>
-                                      <span className="font-mono text-[11px] text-[#0f172a]">
-                                        {account.lastStatusSyncAt ? formatDateTime(account.lastStatusSyncAt) : 'Live'}
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* Card B: Financial Balances & Funding */}
-                                <div className="bg-white p-3.5 rounded-[5px] border border-[#eaedf1] space-y-2">
-                                  <span className="text-[11px] text-[#64748b] font-bold uppercase tracking-wider block border-b border-[#f1f5f9] pb-1">
-                                    Financials & Balance Breakdown
-                                  </span>
-                                  <div className="text-xs space-y-1.5 text-[#334155]">
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Tracked Available Balance:</span>
-                                      <span className="font-mono font-bold text-[#0f172a]">
-                                        {formatCurrency(account.currentTrackedBalanceMinor, account.currencyCode)}
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Active Allocated Funds:</span>
-                                      <span className="font-mono font-semibold text-[#0064e0]">
-                                        {formatCurrency(account.allocatedFundsMinor || 0, account.currencyCode)}
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Locked / Recovery Funds:</span>
-                                      <span className="font-mono font-semibold text-rose-600">
-                                        {formatCurrency(account.lockedFundsMinor || 0, account.currencyCode)}
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                      <span className="text-[#64748b]">Billing Currency:</span>
-                                      <span className="font-bold text-[#0f172a]">₹ {account.currencyCode || 'INR'}</span>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* Card C: Assigned Team Access & Risk Protection */}
-                                <div className="bg-white p-3.5 rounded-[5px] border border-[#eaedf1] space-y-2">
-                                  <span className="text-[11px] text-[#64748b] font-bold uppercase tracking-wider block border-b border-[#f1f5f9] pb-1">
-                                    Team Access & Permissions
-                                  </span>
-                                  <div className="text-xs space-y-1.5 text-[#334155]">
-                                    {(() => {
-                                      const teamAccess = (account.userAccess || []).filter((ua: any) => {
-                                        const role = ua.user?.role?.toUpperCase();
-                                        const name = (ua.user?.name || '').toLowerCase();
-                                        const email = (ua.user?.email || '').toLowerCase();
-                                        return role !== 'ADMIN' && role !== 'FINANCE' && !name.includes('admin') && !email.startsWith('admin');
-                                      });
-                                      return teamAccess.length > 0 ? (
-                                        teamAccess.map((ua: any) => (
-                                          <div key={ua.id} className="flex items-center justify-between p-1.5 bg-[#f8fafc] rounded-[4px] border border-[#eaedf1]">
-                                            <div className="flex items-center gap-1.5 truncate">
-                                              <Users className="w-3.5 h-3.5 text-[#0064e0] shrink-0" />
-                                              <span className="font-medium text-[#0f172a] truncate">{ua.user?.name || ua.user?.email}</span>
-                                            </div>
-                                            <span className="text-[10px] font-mono text-[#0064e0] bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200/50 shrink-0">
-                                              {ua.accessRole}
-                                            </span>
-                                          </div>
-                                        ))
-                                      ) : (
-                                        <div className="text-[#94a3b8] italic p-2 bg-[#f8fafc] rounded text-center">
-                                          All Administrators have direct system access.
-                                        </div>
-                                      );
-                                    })()}
-
-                                    {isRestricted && (
-                                      <div className="p-2 bg-rose-50 border border-rose-200/60 rounded-[4px] text-[11px] text-rose-800 space-y-1">
-                                        <div className="font-bold flex items-center gap-1">
-                                          <AlertTriangle className="w-3 h-3 text-rose-600" />
-                                          <span>Account Restriction Detected</span>
-                                        </div>
-                                        <p className="text-[10px] text-rose-700 leading-relaxed">
-                                          Meta restricted ad delivery on this account. Funds are protected in the recovery ledger.
-                                        </p>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })()}
-                    </React.Fragment>
+                                          </React.Fragment>
                   );
                 })
               )}
@@ -1252,31 +1004,260 @@ export const MetaAssetsPage: React.FC = () => {
           </table>
         </div>
 
+
+        {/* Account Details BoardUI Drawer */}
+        {(() => {
+          const drawerAccount = drawerAccountId ? adAccounts.find((a) => a.id === drawerAccountId) : null;
+          if (!drawerAccount) return null;
+          const isRestricted = drawerAccount.normalizedStatus === 'RESTRICTED';
+          const rawActId = String(drawerAccount.metaAdAccountId || '').replace(/^act_/, '');
+          const bizId = drawerAccount.businessPortfolio?.metaBusinessId;
+          const adsManagerUrl = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${rawActId}`;
+          const billingUrl = `https://business.facebook.com/ads/manager/billing_history/summary/?act=${rawActId}`;
+          const portfolioUrl = bizId
+            ? `https://business.facebook.com/settings/ad-accounts/${rawActId}?business_id=${bizId}`
+            : `https://business.facebook.com/settings/ad-accounts/${rawActId}`;
+          const connectionInfo = drawerAccount.businessPortfolio?.metaConnection;
+          const assignedUser = drawerAccount.userAccess?.[0]?.user || connectionInfo?.user;
+          const teamAccess = (drawerAccount.userAccess || []).filter((ua: any) => {
+            const role = ua.user?.role?.toUpperCase();
+            const name = (ua.user?.name || '').toLowerCase();
+            const email = (ua.user?.email || '').toLowerCase();
+            return role !== 'ADMIN' && role !== 'FINANCE' && !name.includes('admin') && !email.startsWith('admin');
+          });
+
+          return (
+            <Drawer
+              isOpen={Boolean(drawerAccount)}
+              onOpenChange={(open) => { if (!open) setDrawerAccountId(null); }}
+              placement="end"
+              size="lg"
+              aria-label={`${drawerAccount.name} details`}
+            >
+              <DrawerHeader
+                title={drawerAccount.name}
+                description={`${drawerAccount.metaAdAccountId} · ${drawerAccount.businessPortfolio?.name || 'Standalone Portfolio'}`}
+                badge={
+                  <Chip variant="bold" color={isRestricted ? 'rose' : 'lime'}>
+                    <StatusDot color={isRestricted ? 'rose' : 'lime'} />
+                    {isRestricted ? 'Restricted' : 'Active'}
+                  </Chip>
+                }
+                onClose={() => setDrawerAccountId(null)}
+              />
+              <DrawerBody className="space-y-5">
+                {/* 2x2 Financial Summary Grid */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-[#f8fafc] border border-[#e4e7eb] p-3">
+                    <div className="text-[11px] font-medium text-[#64748b]">Tracked Available Balance</div>
+                    <div className="mt-1 text-base font-bold text-[#0f172a] tabular-nums">
+                      {formatCurrency(drawerAccount.currentTrackedBalanceMinor, drawerAccount.currencyCode)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#f8fafc] border border-[#e4e7eb] p-3">
+                    <div className="text-[11px] font-medium text-[#64748b]">Active Allocated Funds</div>
+                    <div className="mt-1 text-base font-bold text-[#0064e0] tabular-nums">
+                      {formatCurrency(drawerAccount.allocatedFundsMinor || 0, drawerAccount.currencyCode)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#f8fafc] border border-[#e4e7eb] p-3">
+                    <div className="text-[11px] font-medium text-[#64748b]">Locked / Recovery Funds</div>
+                    <div className="mt-1 text-base font-bold text-rose-600 tabular-nums">
+                      {formatCurrency(drawerAccount.lockedFundsMinor || 0, drawerAccount.currencyCode)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#f8fafc] border border-[#e4e7eb] p-3">
+                    <div className="text-[11px] font-medium text-[#64748b]">Billing Currency</div>
+                    <div className="mt-1 text-base font-bold text-[#0f172a]">
+                      ₹ {drawerAccount.currencyCode || 'INR'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fund Allocation Utilization Meter */}
+                {(() => {
+                  const avail = Math.max(0, Number(drawerAccount.currentTrackedBalanceMinor || 0));
+                  const alloc = Math.max(0, Number(drawerAccount.allocatedFundsMinor || 0));
+                  const locked = Math.max(0, Number(drawerAccount.lockedFundsMinor || 0));
+                  const total = Math.max(avail, alloc + locked, 1);
+                  const usedPct = Math.round(((alloc + locked) / total) * 100);
+                  const tone = isRestricted || locked > 0 ? 'error' : usedPct >= 85 ? 'warning' : 'accent';
+                  return (
+                    <div className="rounded-xl border border-[#e4e7eb] bg-white p-3.5">
+                      <Meter
+                        variant="dashes"
+                        size="md"
+                        tone={tone}
+                        label="Allocation utilization"
+                        value={usedPct}
+                        maxValue={100}
+                        valueLabel={`${usedPct}% committed`}
+                        description={
+                          locked > 0
+                            ? 'Recovery funds are locked on this account.'
+                            : `${formatCurrency(alloc, drawerAccount.currencyCode)} allocated of ${formatCurrency(avail, drawerAccount.currencyCode)} tracked balance.`
+                        }
+                      />
+                    </div>
+                  );
+                })()}
+
+                {/* Origin Pipeline (BoardUI Tree View) */}
+                <section className="space-y-2.5">
+                  <Divider variant="fill" align="start">Asset Origin Pipeline</Divider>
+                  <TreeView
+                    aria-label="Asset origin hierarchy"
+                    defaultExpandedKeys={['profile', 'portfolio']}
+                    defaultSelectedKeys={['account']}
+                    size="md"
+                  >
+                    <TreeViewItem
+                      id="profile"
+                      label={connectionInfo?.internalName || (connectionInfo?.externalContextId ? `FB: ${connectionInfo.externalContextId}` : 'Primary Master Connection')}
+                      icon={UserCheck}
+                      iconClassName="text-[#0064e0]"
+                      trailingContent={assignedUser ? <Chip variant="caption" color="blue">{assignedUser.name}</Chip> : 'Facebook Profile'}
+                    >
+                      <TreeViewItem
+                        id="portfolio"
+                        label={drawerAccount.businessPortfolio?.name || 'Standalone Portfolio'}
+                        icon={Building2}
+                        iconClassName="text-purple-600"
+                        trailingContent={
+                          <LinkButton
+                            href={portfolioUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            size="xs"
+                            trailingIcon={ExternalLink}
+                          >
+                            {bizId ? `MB: ${bizId}` : 'Business Suite'}
+                          </LinkButton>
+                        }
+                      >
+                        <TreeViewItem
+                          id="account"
+                          label={drawerAccount.name}
+                          icon={Target}
+                          iconClassName="text-emerald-600"
+                          trailingContent={
+                            <LinkButton
+                              href={adsManagerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              size="xs"
+                              trailingIcon={ExternalLink}
+                            >
+                              {drawerAccount.metaAdAccountId}
+                            </LinkButton>
+                          }
+                        />
+                      </TreeViewItem>
+                    </TreeViewItem>
+                  </TreeView>
+                </section>
+
+                {/* Health & Metadata */}
+                <section className="space-y-2.5">
+                  <Divider variant="single" align="start">Account Health &amp; Metadata</Divider>
+                  <dl className="divide-y divide-[#eef1f4] rounded-xl border border-[#e4e7eb] bg-white px-3.5 text-xs">
+                    <div className="flex justify-between items-center py-2.5">
+                      <dt className="text-[#64748b]">Meta Delivery Status</dt>
+                      <dd className={`font-semibold ${isRestricted ? 'text-rose-600' : 'text-emerald-700'}`}>
+                        {isRestricted ? 'Restricted / Disabled' : 'Active (Running)'} (Code: {drawerAccount.rawMetaStatus || '1'})
+                      </dd>
+                    </div>
+                    <div className="flex justify-between items-center py-2.5">
+                      <dt className="text-[#64748b]">Ads Delivery Capability</dt>
+                      <dd className="font-semibold text-[#0f172a]">{drawerAccount.canRunAds ? 'Enabled' : 'Blocked by Meta'}</dd>
+                    </div>
+                    <div className="flex justify-between items-center py-2.5">
+                      <dt className="text-[#64748b]">Configured Timezone</dt>
+                      <dd className="font-semibold text-[#0f172a]">{drawerAccount.timezoneName || 'Asia/Kolkata'}</dd>
+                    </div>
+                    <div className="flex justify-between items-center py-2.5">
+                      <dt className="text-[#64748b]">Last Status Sync</dt>
+                      <dd className="font-mono text-[11px] text-[#0f172a]">
+                        {drawerAccount.lastStatusSyncAt ? formatDateTime(drawerAccount.lastStatusSyncAt) : 'Live'}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                {/* Team Access */}
+                <section className="space-y-2.5">
+                  <Divider variant="single" align="start">Team Access &amp; Permissions</Divider>
+                  {teamAccess.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {teamAccess.map((ua: any) => (
+                        <div key={ua.id} className="flex items-center justify-between rounded-lg border border-[#e4e7eb] bg-white px-3 py-2 text-xs">
+                          <div className="flex items-center gap-2 truncate">
+                            <Users className="h-3.5 w-3.5 text-[#0064e0] shrink-0" />
+                            <span className="font-medium text-[#0f172a] truncate">{ua.user?.name || ua.user?.email}</span>
+                          </div>
+                          <Chip variant="caption" color="blue">{ua.accessRole}</Chip>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[#cbd5e1] bg-[#f8fafc] p-3 text-center text-xs text-[#64748b]">
+                      All Administrators have direct system access.
+                    </div>
+                  )}
+
+                  {isRestricted && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 space-y-1">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+                        <span>Account Restriction Detected</span>
+                      </div>
+                      <p className="text-[11px] text-rose-700 leading-relaxed">
+                        Meta restricted ad delivery on this account. Funds are protected in the recovery ledger.
+                      </p>
+                    </div>
+                  )}
+                </section>
+              </DrawerBody>
+              <DrawerFooter>
+                <a
+                  href={billingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] hover:bg-[#f8fafc]"
+                >
+                  <CreditCard className="h-3.5 w-3.5 text-[#64748b]" />
+                  Billing
+                </a>
+                <a
+                  href={portfolioUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] hover:bg-[#f8fafc]"
+                >
+                  <Building2 className="h-3.5 w-3.5 text-[#64748b]" />
+                  Business Settings
+                </a>
+                <a
+                  href={adsManagerUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0064e0] px-3.5 text-xs font-semibold text-white hover:bg-[#0052b8]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in Ads Manager
+                </a>
+              </DrawerFooter>
+            </Drawer>
+          );
+        })()}
+
         {/* Pagination Footer */}
         {filteredAccounts.length > 0 && (
           <div className="p-3 bg-[#f8fafc] border-t border-[#eaedf1] flex items-center justify-between text-xs text-[#64748b]">
             <span>
               Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filteredAccounts.length)} of {filteredAccounts.length} ad accounts
             </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-                disabled={page === 1}
-                className="h-8 px-2.5 rounded-[5px] border border-[#e2e8f0] bg-white text-[#334155] font-medium hover:bg-[#f1f5f9] disabled:opacity-40 transition-colors"
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <span className="min-w-16 text-center text-[#475569] font-medium">Page {page} of {pageCount}</span>
-              <button
-                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                disabled={page === pageCount}
-                className="h-8 px-2.5 rounded-[5px] border border-[#e2e8f0] bg-white text-[#334155] font-medium hover:bg-[#f1f5f9] disabled:opacity-40 transition-colors"
-                aria-label="Next page"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            <Pagination page={page} totalPages={pageCount} onChange={setPage} />
           </div>
         )}
       </div>

@@ -26,8 +26,6 @@ export const DEFAULT_DETECTOR_RULES: DetectorRules = {
       'img[alt*="qr" i]',
       'img[src*="data:image"]',
       'svg[class*="qr" i]',
-      '[class*="qr" i]',
-      '[id*="qr" i]',
       '[data-testid*="qr" i]',
       '[aria-label*="qr" i]'
     ],

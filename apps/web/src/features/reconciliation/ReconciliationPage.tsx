@@ -19,12 +19,18 @@ import { exportToCSV } from '../../lib/export';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { HelpGuideButton } from '../../components/HelpGuideButton';
 import { NotificationModal } from '../../components/ModalDialog';
+import { Chip, StatusDot } from '../../components/badges/chip';
+import { StatCards } from '../../components/dashboard/stat-cards';
+import { Skeleton } from '../../components/skeleton/skeleton';
+import { Pagination } from '../../components/pagination/pagination';
 
 export const ReconciliationPage: React.FC = () => {
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DISCREPANCY' | 'MATCHED'>('ALL');
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
 
   const [notification, setNotification] = useState<{
     isOpen: boolean;
@@ -90,6 +96,12 @@ export const ReconciliationPage: React.FC = () => {
   }, [snapshots, searchQuery, statusFilter]);
 
   // Statistics
+  const totalPages = Math.max(1, Math.ceil(filteredSnapshots.length / pageSize));
+  const paginatedSnapshots = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return filteredSnapshots.slice(start, start + pageSize);
+  }, [filteredSnapshots, page]);
+
   const matchedCount = snapshots.filter((s: any) => s.status === 'MATCHED').length;
   const discrepancyCount = snapshots.filter((s: any) => s.status === 'DISCREPANCY').length;
   const totalVarianceMinor = snapshots.reduce(
@@ -115,25 +127,30 @@ export const ReconciliationPage: React.FC = () => {
   return (
     <div className="space-y-4 pb-8 font-sans">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
-              <Scale className="w-4 h-4 text-[#0064e0]" />
-              <span>Three-Way Truth Reconciliation</span>
-              <HelpGuideButton guideId="reconciliation" />
-            </h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[#e4e7eb] bg-white p-4 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-purple-500 to-purple-600 text-white shadow-sm shadow-purple-500/20">
+            <Scale className="h-5 w-5" />
           </div>
-          <p className="text-xs text-[#64748b] mt-0.5">
-            Automated verification comparing Meta API Facts, Ledger Prepayment Accounts, and Client Fund Lot Allocations.
-          </p>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-[15px] font-bold tracking-tight text-[#0f172a]">
+                Three-Way Truth Reconciliation
+              </h1>
+              <HelpGuideButton guideId="reconciliation" />
+              <Chip variant="subtle" color={discrepancyCount > 0 ? 'yellow' : 'lime'}>
+                <StatusDot color={discrepancyCount > 0 ? 'yellow' : 'lime'} />
+                {snapshots.length === 0 ? 'Not run yet' : discrepancyCount > 0 ? `${discrepancyCount} Discrepancies` : 'All Matched'}
+              </Chip>
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={handleExportReconciliation}
             disabled={filteredSnapshots.length === 0}
-            className="px-2.5 py-1.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-lg text-xs font-medium text-[#0a1317] transition-colors flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+            className="px-3 py-1.5 bg-white hover:bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl text-xs font-medium text-[#0f172a] transition-colors flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
             title="Export reconciliation report to CSV"
           >
             <Download className="w-3.5 h-3.5 text-[#64748b]" />
@@ -143,7 +160,7 @@ export const ReconciliationPage: React.FC = () => {
           <button
             onClick={() => reconcileMutation.mutate()}
             disabled={reconcileMutation.isPending}
-            className="px-3 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-50"
+            className="px-3.5 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${reconcileMutation.isPending ? 'animate-spin' : ''}`} />
             <span>{reconcileMutation.isPending ? 'Reconciling...' : 'Run Reconciliation'}</span>
@@ -152,12 +169,10 @@ export const ReconciliationPage: React.FC = () => {
       </div>
 
       {/* 3 Truth Explanation Pillars */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-[#e4e6eb] shadow-sm space-y-1 relative">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div className="bg-white p-4 rounded-2xl border border-[#e4e7eb] shadow-xs space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold text-[#0064e0] uppercase tracking-wider">
-              Truth Pillar 1
-            </span>
+            <Chip variant="caption" color="blue">Truth Pillar 1</Chip>
             <InfoTooltip
               title="Meta API Truth"
               text="Live balance pulled straight from Meta Marketing Graph API."
@@ -165,17 +180,15 @@ export const ReconciliationPage: React.FC = () => {
               side="left"
             />
           </div>
-          <h4 className="font-bold text-xs text-[#0a1317]">Meta API Truth</h4>
-          <p className="text-[11px] text-[#657383] leading-relaxed">
+          <h4 className="font-bold text-xs text-[#0f172a]">Meta API Truth</h4>
+          <p className="text-[11.5px] text-[#64748b] leading-relaxed">
             Live balance reported directly from Facebook / Meta Marketing Graph.
           </p>
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-[#e4e6eb] shadow-sm space-y-1 relative">
+        <div className="bg-white p-4 rounded-2xl border border-[#e4e7eb] shadow-xs space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold text-[#1876f2] uppercase tracking-wider">
-              Truth Pillar 2
-            </span>
+            <Chip variant="caption" color="purple">Truth Pillar 2</Chip>
             <InfoTooltip
               title="Ledger Truth"
               text="The balance recorded in Account 1100-META-PREPAYMENT via double-entry journal postings."
@@ -183,17 +196,15 @@ export const ReconciliationPage: React.FC = () => {
               side="left"
             />
           </div>
-          <h4 className="font-bold text-xs text-[#0a1317]">Ledger Truth (1100)</h4>
-          <p className="text-[11px] text-[#657383] leading-relaxed">
+          <h4 className="font-bold text-xs text-[#0f172a]">Ledger Truth (1100)</h4>
+          <p className="text-[11.5px] text-[#64748b] leading-relaxed">
             Double-entry posted journal balance in Prepayment accounts.
           </p>
         </div>
 
-        <div className="bg-white p-3.5 rounded-xl border border-[#e4e6eb] shadow-sm space-y-1 relative">
+        <div className="bg-white p-4 rounded-2xl border border-[#e4e7eb] shadow-xs space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono font-bold text-emerald-700 uppercase tracking-wider">
-              Truth Pillar 3
-            </span>
+            <Chip variant="caption" color="lime">Truth Pillar 3</Chip>
             <InfoTooltip
               title="Lot Allocation Truth"
               text="Beneficial ownership breakdown of money assigned to this ad account from client wallets."
@@ -201,91 +212,91 @@ export const ReconciliationPage: React.FC = () => {
               side="left"
             />
           </div>
-          <h4 className="font-bold text-xs text-[#0a1317]">Lot Allocation Truth</h4>
-          <p className="text-[11px] text-[#657383] leading-relaxed">
-            Active beneficial fund lot ownership assigned for Clients & Vendors.
+          <h4 className="font-bold text-xs text-[#0f172a]">Lot Allocation Truth</h4>
+          <p className="text-[11.5px] text-[#64748b] leading-relaxed">
+            Active beneficial fund lot ownership assigned for Clients &amp; Vendors.
           </p>
         </div>
       </div>
 
       {/* Stats Summary Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <div className="bg-white p-3 rounded-xl border border-[#e4e6eb] shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#657383]">
-              Accounts Audited
-            </span>
-            <div className="text-base font-bold text-[#0a1317] mt-0.5">{snapshots.length}</div>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#0064e0] flex items-center justify-center font-bold text-xs">
-            <Layers className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="bg-white p-3 rounded-xl border border-[#e4e6eb] shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-              100% Matched
-            </span>
-            <div className="text-base font-bold text-emerald-700 mt-0.5">{matchedCount}</div>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold text-xs">
-            <CheckCircle2 className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="bg-white p-3 rounded-xl border border-[#e4e6eb] shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-              Discrepancies
-            </span>
-            <div className="text-base font-bold text-amber-700 mt-0.5">{discrepancyCount}</div>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-xs">
-            <AlertTriangle className="w-4 h-4" />
-          </div>
-        </div>
-
-        <div className="bg-white p-3 rounded-xl border border-[#e4e6eb] shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#657383]">
-              Total Variance
-            </span>
-            <div className="text-base font-bold font-mono text-[#0a1317] mt-0.5">
-              {formatINR(totalVarianceMinor)}
-            </div>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-slate-50 text-slate-700 flex items-center justify-center font-bold text-xs">
-            <Scale className="w-4 h-4" />
-          </div>
-        </div>
-      </div>
+      <StatCards
+        variant="footer"
+        stats={[
+          {
+            icon: Layers,
+            label: 'Accounts Audited',
+            value: String(snapshots.length),
+            caption: 'Total snapshots',
+            delta: 'Audited',
+            deltaColor: 'neutral',
+            tone: 'blue',
+            loading: isLoading
+          },
+          {
+            icon: CheckCircle2,
+            label: '100% Matched',
+            value: String(matchedCount),
+            caption: 'Zero variance',
+            delta: 'Verified',
+            deltaColor: 'lime',
+            tone: 'emerald',
+            loading: isLoading
+          },
+          {
+            icon: AlertTriangle,
+            label: 'Discrepancies',
+            value: String(discrepancyCount),
+            caption: 'Needs review',
+            delta: discrepancyCount > 0 ? 'Action' : 'Clear',
+            deltaColor: discrepancyCount > 0 ? 'rose' : 'lime',
+            tone: 'orange',
+            loading: isLoading
+          },
+          {
+            icon: Scale,
+            label: 'Total Variance',
+            value: formatINR(totalVarianceMinor),
+            caption: 'Absolute difference',
+            delta: totalVarianceMinor === 0n ? 'Balanced' : 'Drift',
+            deltaColor: totalVarianceMinor === 0n ? 'lime' : 'rose',
+            tone: 'purple',
+            loading: isLoading
+          }
+        ]}
+      />
 
       {/* Main Table Card */}
-      <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs overflow-hidden">
         {/* Toolbar */}
-        <div className="p-3 border-b border-[#e4e6eb] bg-[#fafbfc] flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="p-3.5 border-b border-[#e4e7eb] bg-[#fafbfc] flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="relative w-full sm:w-80">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" />
             <input
               type="text"
               placeholder="Search ad account name or Meta ID..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e6eb] rounded-lg text-xs text-[#0a1317] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] transition-colors"
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e7eb] rounded-xl text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-2 focus:ring-[#0064e0]/15 transition-colors"
             />
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <div className="flex items-center gap-1.5 bg-white border border-[#e4e6eb] rounded-lg p-0.5 text-xs font-medium">
+            <div className="flex items-center gap-1 bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl p-1 text-xs font-medium">
               {(['ALL', 'DISCREPANCY', 'MATCHED'] as const).map((status) => (
                 <button
                   key={status}
-                  onClick={() => setStatusFilter(status)}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                  onClick={() => {
+                    setStatusFilter(status);
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg transition-colors ${
                     statusFilter === status
-                      ? 'bg-[#0064e0] text-white font-semibold shadow-xs'
-                      : 'text-[#657383] hover:text-[#0a1317] hover:bg-[#f0f2f5]'
+                      ? 'bg-white text-[#0f172a] font-semibold shadow-xs'
+                      : 'text-[#64748b] hover:text-[#0f172a]'
                   }`}
                 >
                   {status === 'ALL'
@@ -302,7 +313,7 @@ export const ReconciliationPage: React.FC = () => {
         {/* Table Content */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#f8fafc] text-[#657383] font-semibold text-[11px] uppercase tracking-wider border-b border-[#e4e6eb]">
+            <thead className="bg-[#f8fafc] text-[#64748b] font-semibold text-[11px] uppercase tracking-wider border-b border-[#e4e7eb]">
               <tr>
                 <th className="px-4 py-3">Ad Account</th>
                 <th className="px-4 py-3 text-right">
@@ -352,64 +363,58 @@ export const ReconciliationPage: React.FC = () => {
                 <th className="px-4 py-3 text-center">Audit Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#f0f2f5] text-xs">
+            <tbody className="divide-y divide-[#f1f5f9] text-xs">
               {isLoading ? (
-                <tr>
-                  <td colSpan={6} className="py-12 text-center text-xs text-[#657383]">
-                    <div className="w-6 h-6 border-2 border-[#0064e0] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                    Loading reconciliation snapshots...
-                  </td>
-                </tr>
+                Array.from({ length: 4 }).map((_, i) => (
+                  <tr key={i}>
+                    <td className="px-4 py-3"><Skeleton shape="text" className="h-4 w-44" /></td>
+                    <td className="px-4 py-3"><Skeleton shape="text" className="h-4 w-20 ml-auto" /></td>
+                    <td className="px-4 py-3"><Skeleton shape="text" className="h-4 w-20 ml-auto" /></td>
+                    <td className="px-4 py-3"><Skeleton shape="text" className="h-4 w-20 ml-auto" /></td>
+                    <td className="px-4 py-3"><Skeleton shape="text" className="h-4 w-16 ml-auto" /></td>
+                    <td className="px-4 py-3"><Skeleton shape="rect" className="h-6 w-20 mx-auto" /></td>
+                  </tr>
+                ))
               ) : filteredSnapshots.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-xs text-[#657383]">
-                    No reconciliation records found. Click "Run Reconciliation" to audit all accounts.
+                  <td colSpan={6} className="py-12 text-center text-xs text-[#64748b]">
+                    No reconciliation records found. Click &ldquo;Run Reconciliation&rdquo; to audit all accounts.
                   </td>
                 </tr>
               ) : (
-                filteredSnapshots.map((s: any) => {
+                paginatedSnapshots.map((s: any) => {
                   const isMatched = s.status === 'MATCHED';
                   return (
-                    <tr key={s.id} className="hover:bg-[#f8fafc]/80 transition-colors">
+                    <tr key={s.id} className="hover:bg-[#f8fafc] transition-colors">
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-[#0a1317]">
+                        <div className="font-semibold text-[#0f172a]">
                           {s.adAccount?.name || 'Managed Ad Account'}
                         </div>
-                        <div className="text-[11px] text-[#657383] font-mono">
+                        <div className="text-[11px] text-[#64748b] font-mono">
                           {s.adAccount?.metaAdAccountId || s.adAccountId}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#0a1317]">
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#0f172a] tabular-nums">
                         {formatINR(s.metaReportedBalanceMinor)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#0a1317]">
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#0f172a] tabular-nums">
                         {formatINR(s.ledgerBalanceMinor)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#0a1317]">
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#0f172a] tabular-nums">
                         {formatINR(s.allocatedLotsSumMinor)}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-bold ${
+                        className={`px-4 py-3 text-right font-mono font-bold tabular-nums ${
                           isMatched ? 'text-emerald-700' : 'text-amber-700'
                         }`}
                       >
                         {formatINR(s.varianceMinor)}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${
-                            isMatched
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60'
-                              : 'bg-amber-50 text-amber-700 border-amber-200/60'
-                          }`}
-                        >
-                          {isMatched ? (
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          ) : (
-                            <AlertTriangle className="w-3 h-3 text-amber-600" />
-                          )}
-                          <span>{s.status}</span>
-                        </span>
+                        <Chip variant="bold" color={isMatched ? 'lime' : 'yellow'}>
+                          <StatusDot color={isMatched ? 'lime' : 'yellow'} />
+                          {s.status}
+                        </Chip>
                       </td>
                     </tr>
                   );
@@ -418,6 +423,12 @@ export const ReconciliationPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="p-3 border-t border-[#e4e7eb] bg-[#fafbfc]">
+            <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+          </div>
+        )}
       </div>
 
       {/* Notification Modal */}

@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiClient } from '../../lib/api';
 import { useAuth } from '../auth/AuthContext';
+import { DateRangePickerField } from '../../components/date-picker/date-calendar';
+import { SimpleComboBox } from '../../components/combobox/combobox';
 
 type Report = {
   clientName: string;
@@ -107,13 +109,19 @@ export function ClientPortalPage() {
                 {currencies.map((code) => <option key={code}>{code}</option>)}
               </select>
             </label>}
-            {currencyCampaigns.length > 1 && <label className="text-xs font-semibold">Campaign
-              <select className="ml-2 rounded border border-slate-300 bg-white px-2 py-1" value={activeCampaignId}
-                onChange={(e) => setSelectedCampaignId(e.target.value)}>
-                <option value="ALL">All campaigns ({currencyCampaigns.length})</option>
-                {currencyCampaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>}
+            {currencyCampaigns.length > 1 && (
+              <SimpleComboBox
+                value={activeCampaignId}
+                onChange={setSelectedCampaignId}
+                ariaLabel="Campaign"
+                placeholder="All campaigns"
+                className="w-[220px]"
+                options={[
+                  { value: 'ALL', label: `All campaigns (${currencyCampaigns.length})` },
+                  ...currencyCampaigns.map((c) => ({ value: c.id, label: c.name })),
+                ]}
+              />
+            )}
             {(['7', '30'] as const).map((range) => <button type="button" key={range} aria-pressed={rangeMode === range}
               className={rangeMode === range ? 'meta-btn-buy' : 'meta-btn-secondary'} onClick={() => setRangeMode(range)}>
               {range} days
@@ -123,15 +131,16 @@ export function ClientPortalPage() {
               Custom dates
             </button>
             {rangeMode === 'custom' && (
-              <div className="flex items-center gap-1.5">
-                <input type="date" aria-label="From date" value={customFrom} max={customTo}
-                  onChange={(e) => setCustomFrom(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                <span className="text-xs text-slate-500">to</span>
-                <input type="date" aria-label="To date" value={customTo} min={customFrom}
-                  onChange={(e) => setCustomTo(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-              </div>
+              <DateRangePickerField
+                from={customFrom}
+                to={customTo}
+                onChange={(nextFrom, nextTo) => {
+                  setCustomFrom(nextFrom);
+                  setCustomTo(nextTo);
+                }}
+                ariaLabel="Custom report date range"
+                clearable={false}
+              />
             )}
           </div>
         </div>

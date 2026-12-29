@@ -1,5 +1,6 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { AlertDialog, Modal, ModalFooter, ModalHeader } from './modal/modal';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -24,80 +25,27 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   variant = 'danger',
   onConfirm,
   onCancel,
-  isLoading = false
+  isLoading = false,
 }) => {
-  if (!isOpen) return null;
-
   const resolvedConfirmText = confirmLabel || confirmText || 'Confirm';
-
-  const getVariantStyles = () => {
-    switch (variant) {
-      case 'danger':
-        return {
-          icon: <AlertTriangle className="w-5 h-5 text-rose-600" />,
-          iconBg: 'bg-rose-50 border-rose-200 text-rose-600',
-          btnBg: 'bg-rose-600 hover:bg-rose-500 text-white shadow-sm'
-        };
-      case 'warning':
-        return {
-          icon: <AlertTriangle className="w-5 h-5 text-amber-600" />,
-          iconBg: 'bg-amber-50 border-amber-200 text-amber-600',
-          btnBg: 'bg-amber-600 hover:bg-amber-500 text-white shadow-sm'
-        };
-      default:
-        return {
-          icon: <Info className="w-5 h-5 text-[#0064e0]" />,
-          iconBg: 'bg-blue-50 border-blue-200 text-[#0064e0]',
-          btnBg: 'bg-[#0064e0] hover:bg-[#0052b8] text-white shadow-sm'
-        };
-    }
-  };
-
-  const v = getVariantStyles();
+  const mappedVariant = variant === 'info' ? 'default' : variant;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white border border-[#e4e6eb] rounded-xl shadow-xl max-w-md w-full p-5 space-y-4 animate-in zoom-in-95 duration-150 text-[#0a1317]">
-        <div className="flex items-start gap-3">
-          <div className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${v.iconBg}`}>
-            {v.icon}
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-[#0a1317]">{title}</h3>
-            <p className="text-xs text-[#657383] mt-1 leading-relaxed">{message}</p>
-          </div>
-          <button
-            onClick={onCancel}
-            disabled={isLoading}
-            className="text-[#657383] hover:text-[#0a1317] transition-colors p-1 rounded-md hover:bg-[#f0f2f5]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#e4e6eb]">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isLoading}
-            className="px-3.5 py-1.5 text-xs font-medium text-[#657383] hover:text-[#0a1317] hover:bg-[#f0f2f5] rounded-lg transition-colors border border-[#e4e6eb]"
-          >
-            {cancelText}
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isLoading}
-            className={`px-4 py-1.5 text-xs font-semibold rounded-lg transition-all ${v.btnBg} disabled:opacity-50 flex items-center gap-1.5`}
-          >
-            {isLoading ? (
-              <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-            ) : null}
-            <span>{resolvedConfirmText}</span>
-          </button>
-        </div>
-      </div>
-    </div>
+    <AlertDialog
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !isLoading) onCancel();
+      }}
+      title={title}
+      description={message}
+      variant={mappedVariant}
+      icon={variant === 'info' ? Info : AlertTriangle}
+      confirmLabel={resolvedConfirmText}
+      cancelLabel={cancelText}
+      isPending={isLoading}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
   );
 };
 
@@ -114,64 +62,29 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
   title,
   message,
   type = 'info',
-  onClose
+  onClose,
 }) => {
-  if (!isOpen) return null;
-
-  const getStyles = () => {
-    switch (type) {
-      case 'success':
-        return {
-          icon: <CheckCircle2 className="w-5 h-5 text-emerald-600" />,
-          iconBg: 'bg-emerald-50 border-emerald-200',
-          titleColor: 'text-emerald-800'
-        };
-      case 'error':
-        return {
-          icon: <AlertTriangle className="w-5 h-5 text-rose-600" />,
-          iconBg: 'bg-rose-50 border-rose-200',
-          titleColor: 'text-rose-800'
-        };
-      default:
-        return {
-          icon: <Info className="w-5 h-5 text-[#0064e0]" />,
-          iconBg: 'bg-blue-50 border-blue-200',
-          titleColor: 'text-[#0064e0]'
-        };
-    }
-  };
-
-  const s = getStyles();
+  const icon = type === 'success' ? CheckCircle2 : type === 'error' ? AlertTriangle : Info;
+  const tone = type === 'success' ? 'success' : type === 'error' ? 'danger' : 'info';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white border border-[#e4e6eb] rounded-xl shadow-xl max-w-md w-full p-5 space-y-4 animate-in zoom-in-95 duration-150 text-[#0a1317]">
-        <div className="flex items-start gap-3">
-          <div className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${s.iconBg}`}>
-            {s.icon}
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className={`text-sm font-semibold ${s.titleColor}`}>{title}</h3>
-            <p className="text-xs text-[#657383] mt-1 leading-relaxed break-words">{message}</p>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-[#657383] hover:text-[#0a1317] transition-colors p-1 rounded-md hover:bg-[#f0f2f5]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="flex items-center justify-end pt-3 border-t border-[#e4e6eb]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold bg-[#0064e0] hover:bg-[#0052b8] text-white rounded-lg transition-colors shadow-sm"
-          >
-            OK
-          </button>
-        </div>
-      </div>
-    </div>
+    <Modal
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      size="sm"
+    >
+      <ModalHeader title={title} description={message} icon={icon} tone={tone} onClose={onClose} />
+      <ModalFooter>
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex h-9 items-center justify-center rounded-lg bg-[#0064e0] px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#0052b8]"
+        >
+          OK
+        </button>
+      </ModalFooter>
+    </Modal>
   );
 };

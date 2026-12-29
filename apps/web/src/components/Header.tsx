@@ -1,6 +1,21 @@
 import React from 'react';
-import { Search, Plus, RefreshCw, LogOut, User } from 'lucide-react';
-import { useAuth } from '../features/auth/AuthContext';
+import { useLocation } from 'react-router-dom';
+import {
+  Bell,
+  BookOpenCheck,
+  Building2,
+  History,
+  Home,
+  KeyRound,
+  Layers,
+  Plus,
+  RefreshCw,
+  Scale,
+  UserCog,
+  Users,
+  WalletCards,
+} from 'lucide-react';
+import { Breadcrumb, BreadcrumbItem } from './breadcrumb/breadcrumb';
 
 interface HeaderProps {
   onRefresh?: () => void;
@@ -8,76 +23,64 @@ interface HeaderProps {
   openCommandPalette?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ onRefresh, openNewPaymentModal, openCommandPalette }) => {
-  const { user, logout } = useAuth();
+const ROUTE_META: Record<string, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
+  '/': { label: 'Dashboard', icon: Home },
+  '/meta': { label: 'Meta Assets', icon: Layers },
+  '/meta-funding': { label: 'Meta Funding', icon: WalletCards },
+  '/clients': { label: 'Clients & Wallets', icon: Users },
+  '/team': { label: 'Team & Users', icon: UserCog },
+  '/developer-api': { label: 'Integrations', icon: KeyRound },
+  '/vendors': { label: 'Vendors & Credit', icon: Building2 },
+  '/finance': { label: 'Financial Ledger', icon: BookOpenCheck },
+  '/reconciliation': { label: 'Reconciliation', icon: Scale },
+  '/alerts': { label: 'Alert Center', icon: Bell },
+  '/audit': { label: 'Audit Trail', icon: History },
+};
 
-  const initials = user?.name
-    ? user.name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase()
-    : 'U';
+export const Header: React.FC<HeaderProps> = ({ onRefresh, openNewPaymentModal }) => {
+  const location = useLocation();
+  const matched =
+    ROUTE_META[location.pathname] ||
+    Object.entries(ROUTE_META).find(([path]) => path !== '/' && location.pathname.startsWith(path))?.[1];
+  const isHome = location.pathname === '/';
 
   return (
-    <header className="min-h-12 border-b border-[#d9e0e8] bg-white px-3 sm:px-4 flex items-center justify-between gap-3 sticky top-0 z-10">
-      <div className="flex items-center gap-3 w-full max-w-sm">
-        <button
-          type="button"
-          onClick={openCommandPalette}
-          className="relative w-full bg-[#f5f6f7] border border-[#d9e0e8] rounded-none pl-8 pr-2.5 py-1.5 text-xs text-left text-[#5d6c7b] hover:border-[#c5ced8] flex items-center justify-between transition-colors"
-        >
-          <Search className="w-3.5 h-3.5 text-[#8595a4] absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <span className="truncate">Quick search or command...</span>
-          <kbd className="hidden sm:inline-flex px-1.5 py-0.2 text-[9px] font-mono text-[#64748b] bg-white border border-[#d9e0e8] rounded-none">
-            Ctrl K
-          </kbd>
-        </button>
-      </div>
+    <div className="px-4 sm:px-6 pt-3.5 pb-1 flex items-center justify-between gap-3">
+      <Breadcrumb aria-label="Workspace breadcrumb">
+        <BreadcrumbItem href="/" icon={Home} current={isHome}>
+          {isHome ? 'Dashboard' : 'Workspace'}
+        </BreadcrumbItem>
+        {!isHome && matched && (
+          <BreadcrumbItem current icon={matched.icon}>
+            {matched.label}
+          </BreadcrumbItem>
+        )}
+      </Breadcrumb>
 
       <div className="flex items-center gap-2 shrink-0">
-        <button
-          onClick={onRefresh}
-          className="meta-btn-ghost flex items-center gap-1.5"
-          title="Trigger sync from Meta & refresh balances"
-        >
-          <RefreshCw className="w-3 h-3 text-[#64748b]" />
-          <span className="hidden sm:inline">Sync Meta</span>
-        </button>
-
-        <button
-          onClick={openNewPaymentModal}
-          className="meta-btn-buy flex items-center gap-1.5"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Post Entry</span>
-        </button>
-
-        <div className="hidden sm:block h-4 w-px bg-[#d9e0e8] mx-0.5" />
-
-        {/* User Profile & Logout */}
-        <div className="flex items-center gap-2 pl-1">
-          <div className="w-6 h-6 rounded-none bg-[#0a1317] flex items-center justify-center text-white font-bold text-[10px] font-mono">
-            {initials}
-          </div>
-          <div className="text-left hidden lg:block">
-            <div className="text-[11px] font-bold text-[#0a1317] leading-tight">
-              {user?.name || 'User'}
-            </div>
-            <div className="text-[9px] text-[#64748b] font-mono leading-tight">
-              {user?.role || 'ADS_MANAGER'}
-            </div>
-          </div>
+        {onRefresh && (
           <button
-            onClick={logout}
-            className="p-1 text-[#64748b] hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors"
-            title="Sign out"
+            type="button"
+            onClick={onRefresh}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white px-2.5 text-[11.5px] font-medium text-[#475569] transition-colors hover:bg-[#f8fafc] hover:text-[#0f172a]"
+            title="Sync from Meta & refresh balances"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <RefreshCw className="h-3 w-3 text-[#64748b]" />
+            <span className="hidden sm:inline">Sync Meta</span>
           </button>
-        </div>
+        )}
+
+        {openNewPaymentModal && (
+          <button
+            type="button"
+            onClick={openNewPaymentModal}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-gradient-to-b from-[#1a7ff5] to-[#0064e0] px-3 text-[11.5px] font-semibold text-white shadow-[0_1px_4px_rgba(0,100,224,0.22)] transition-all hover:from-[#1272e6] hover:to-[#0055c2]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Post Entry</span>
+          </button>
+        )}
       </div>
-    </header>
+    </div>
   );
 };

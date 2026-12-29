@@ -34,6 +34,10 @@ import {
 import { exportToCSV } from '../../lib/export';
 import { InfoTooltip } from '../../components/InfoTooltip';
 import { ConfirmDialog, NotificationModal } from '../../components/ModalDialog';
+import { Chip, StatusDot } from '../../components/badges/chip';
+import { SimpleComboBox } from '../../components/combobox/combobox';
+import { Skeleton } from '../../components/skeleton/skeleton';
+import { Divider } from '../../components/divider/divider';
 
 export const LedgerPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -200,38 +204,38 @@ export const LedgerPage: React.FC = () => {
   }, [transactions]);
 
   return (
-    <div className="space-y-3 pb-8 font-sans">
+    <div className="space-y-4 pb-8 font-sans">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-base font-bold text-[#0a1317] tracking-tight flex items-center gap-2">
-              <BookOpenCheck className="w-4 h-4 text-[#0064e0]" />
-              <span>Immutable Financial Ledger</span>
-              <HelpGuideButton guideId="finance" />
-            </h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[#e4e7eb] bg-white p-4 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-sm shadow-blue-500/20">
+            <BookOpenCheck className="h-5 w-5" />
           </div>
-          <p className="text-xs text-[#64748b] mt-0.5">
-            Strict double-entry journal ensuring zero float loss, immutable postings, and exact debit/credit invariance.
-          </p>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-[15px] font-bold tracking-tight text-[#0f172a]">
+                Immutable Financial Ledger
+              </h1>
+              <HelpGuideButton guideId="finance" />
+              <Chip variant="subtle" color="lime">
+                <ShieldCheck className="w-3 h-3" />
+                <span>Σ Debit == Σ Credit</span>
+                <InfoTooltip
+                  title="Balance Invariant"
+                  text="Every single journal entry has equal Debit and Credit values. Unbalanced transactions are rejected automatically by the database."
+                  hinglishHelp="Koi bhi transaction tabhi post hota hai jab total Debit aur Credit bilkul barabar ho."
+                  side="bottom"
+                />
+              </Chip>
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex items-center gap-1.5 py-1 px-2.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Σ Debit == Σ Credit (100% Balanced)</span>
-            <InfoTooltip
-              title="Balance Invariant"
-              text="Every single journal entry has equal Debit and Credit values. Unbalanced transactions are rejected automatically by the database."
-              hinglishHelp="Koi bhi transaction tabhi post hota hai jab total Debit aur Credit bilkul barabar ho."
-              side="bottom"
-            />
-          </div>
-
           <button
             onClick={() => refetchTransactions()}
             disabled={isTxFetching}
-            className="px-2.5 py-1.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-lg text-xs font-medium text-[#0a1317] transition-colors flex items-center gap-1.5 shadow-xs"
+            className="px-3 py-1.5 bg-white hover:bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl text-xs font-medium text-[#0f172a] transition-colors flex items-center gap-1.5 shadow-2xs"
             title="Refresh ledger"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#64748b] ${isTxFetching ? 'animate-spin' : ''}`} />
@@ -241,7 +245,7 @@ export const LedgerPage: React.FC = () => {
           <button
             onClick={handleExportLedger}
             disabled={filteredTransactions.length === 0}
-            className="px-2.5 py-1.5 bg-white hover:bg-[#f0f2f5] border border-[#e4e6eb] rounded-lg text-xs font-medium text-[#0a1317] transition-colors flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+            className="px-3 py-1.5 bg-white hover:bg-[#f1f5f9] border border-[#e4e7eb] rounded-xl text-xs font-medium text-[#0f172a] transition-colors flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
             title="Export ledger entries to CSV"
           >
             <Download className="w-3.5 h-3.5 text-[#64748b]" />
@@ -253,7 +257,7 @@ export const LedgerPage: React.FC = () => {
               setPostError('');
               setShowPostModal(true);
             }}
-            className="px-3 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+            className="px-3.5 py-1.5 bg-[#0064e0] hover:bg-[#0052b8] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Post Entry</span>
@@ -262,11 +266,11 @@ export const LedgerPage: React.FC = () => {
       </div>
 
       {/* Main Container */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left 2 Cols: Search, Filters & Transaction Stream */}
-        <div className="lg:col-span-2 bg-white rounded-xl border border-[#e4e6eb] shadow-sm flex flex-col overflow-hidden">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#e4e7eb] shadow-xs flex flex-col overflow-hidden">
           {/* Filter Toolbar */}
-          <div className="p-3 border-b border-[#e4e6eb] bg-[#fafbfc] flex flex-col sm:flex-row items-center justify-between gap-2.5">
+          <div className="p-3.5 border-b border-[#e4e7eb] bg-[#fafbfc] flex flex-col sm:flex-row items-center justify-between gap-2.5">
             <div className="relative w-full sm:w-72">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" />
               <input
@@ -274,24 +278,19 @@ export const LedgerPage: React.FC = () => {
                 placeholder="Search Tx code or description..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e6eb] rounded-lg text-xs text-[#0a1317] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] transition-colors"
+                className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#e4e7eb] rounded-xl text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none focus:border-[#0064e0] focus:ring-2 focus:ring-[#0064e0]/15 transition-colors"
               />
             </div>
 
-            <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-              <Filter className="w-3.5 h-3.5 text-[#8595a4] shrink-0" />
-              <div className="flex items-center gap-1">
-                {uniqueTypes.slice(0, 4).map((type) => (
-                  <button
-                    key={type}
-                    onClick={() => setTypeFilter(type)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors shrink-0 ${
-                      typeFilter === type
-                        ? 'bg-[#0064e0] text-white font-semibold shadow-xs'
-                        : 'text-[#657383] hover:text-[#0a1317] hover:bg-[#f0f2f5]'
-                    }`}
-                  >
-                    {type === 'ALL'
+            <div className="w-full sm:w-56">
+              <SimpleComboBox
+                ariaLabel="Filter transaction type"
+                value={typeFilter}
+                onChange={(val) => setTypeFilter(val || 'ALL')}
+                options={uniqueTypes.map((type) => ({
+                  value: type,
+                  label:
+                    type === 'ALL'
                       ? 'All Types'
                       : type === 'CLIENT_PAYMENT'
                       ? 'Client Payments'
@@ -299,22 +298,29 @@ export const LedgerPage: React.FC = () => {
                       ? 'Allocations'
                       : type === 'VENDOR_FUNDING_RECEIPT'
                       ? 'Vendor Funding'
-                      : type}
-                  </button>
-                ))}
-              </div>
+                      : type,
+                }))}
+              />
             </div>
           </div>
 
           {/* Transaction Stream Body */}
-          <div className="p-3 flex-1 overflow-y-auto max-h-[560px] space-y-2">
+          <div className="p-3 flex-1 overflow-y-auto max-h-[560px] space-y-2.5">
             {isTxLoading ? (
-              <div className="p-12 text-center text-xs text-[#657383]">
-                <div className="w-6 h-6 border-2 border-[#0064e0] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                Loading double-entry journal stream...
+              <div aria-busy className="space-y-2.5">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="rounded-xl border border-[#f1f5f9] p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <Skeleton shape="text" className="h-4 w-40" />
+                      <Skeleton shape="text" className="h-4 w-24" />
+                    </div>
+                    <Skeleton shape="text" className="h-3.5 w-3/4" />
+                    <Skeleton shape="text" className="h-3 w-1/3" />
+                  </div>
+                ))}
               </div>
             ) : filteredTransactions.length === 0 ? (
-              <div className="p-12 text-center text-xs text-[#657383]">
+              <div className="p-12 text-center text-xs text-[#64748b]">
                 No journal transactions matched your filter.
               </div>
             ) : (
@@ -326,32 +332,45 @@ export const LedgerPage: React.FC = () => {
                   <div
                     key={tx.id}
                     onClick={() => setSelectedTxId(tx.id)}
-                    className={`p-3 rounded-lg border transition-all cursor-pointer space-y-1.5 ${
+                    className={`p-3.5 rounded-xl border transition-all cursor-pointer space-y-2 ${
                       isSelected
-                        ? 'bg-blue-50/50 border-[#0064e0] shadow-xs'
-                        : 'bg-white border-[#e4e6eb] hover:border-[#cbd5e1] hover:bg-[#fafbfc]'
+                        ? 'bg-[#eff6ff]/70 border-[#0064e0] shadow-xs'
+                        : 'bg-white border-[#e4e7eb] hover:border-[#cbd5e1] hover:bg-[#fafbfc]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
                         <span className="text-xs font-mono font-bold text-[#0064e0] truncate">
                           {tx.transactionCode}
                         </span>
-                        <span
-                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold border shrink-0 ${
+                        <Chip
+                          variant="caption"
+                          color={
                             isReversal
-                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              ? 'yellow'
                               : tx.transactionType === 'CLIENT_PAYMENT'
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              ? 'lime'
                               : tx.transactionType === 'CLIENT_CAMPAIGN_ALLOCATION'
-                              ? 'bg-blue-50 text-blue-800 border-blue-200'
-                              : 'bg-[#f0f2f5] text-[#475569] border-[#e4e6eb]'
-                          }`}
+                              ? 'blue'
+                              : 'gray'
+                          }
+                          className="font-mono"
                         >
+                          <StatusDot
+                            color={
+                              isReversal
+                                ? 'yellow'
+                                : tx.transactionType === 'CLIENT_PAYMENT'
+                                ? 'lime'
+                                : tx.transactionType === 'CLIENT_CAMPAIGN_ALLOCATION'
+                                ? 'blue'
+                                : 'neutral'
+                            }
+                          />
                           {tx.transactionType}
-                        </span>
+                        </Chip>
                       </div>
-                      <span className="text-xs font-bold font-mono text-[#0a1317] shrink-0">
+                      <span className="text-xs font-bold font-mono text-[#0f172a] tabular-nums shrink-0">
                         {formatINR(tx.totalAmountMinor)}
                       </span>
                     </div>
@@ -360,11 +379,11 @@ export const LedgerPage: React.FC = () => {
                       {tx.description}
                     </p>
 
-                    <div className="flex items-center justify-between text-[11px] text-[#8595a4] font-mono pt-1.5 border-t border-[#f0f2f5]">
+                    <div className="flex items-center justify-between text-[11px] text-[#64748b] font-mono pt-1.5 border-t border-[#f1f5f9]">
                       <span>Posted: {formatDateTime(tx.postedAt)}</span>
-                      <span className="text-[#0064e0] font-semibold">
+                      <Chip variant="caption" color="blue">
                         {tx.entries?.length || 0} Account Entries
-                      </span>
+                      </Chip>
                     </div>
                   </div>
                 );
@@ -374,10 +393,10 @@ export const LedgerPage: React.FC = () => {
         </div>
 
         {/* Right 1 Col: Transaction Inspection & Verification Drawer */}
-        <div className="bg-white rounded-xl border border-[#e4e6eb] shadow-sm p-4 space-y-3.5">
+        <div className="bg-white rounded-2xl border border-[#e4e7eb] shadow-xs p-4 space-y-4">
           {selectedTx ? (
             <>
-              <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#e4e6eb]">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-[10px] font-mono uppercase text-[#0064e0] font-bold tracking-wider">
@@ -390,7 +409,7 @@ export const LedgerPage: React.FC = () => {
                       side="left"
                     />
                   </div>
-                  <h2 className="text-xs font-bold font-mono text-[#0a1317] mt-0.5">
+                  <h2 className="text-xs font-bold font-mono text-[#0f172a] mt-0.5">
                     {selectedTx.transactionCode}
                   </h2>
                   <p className="text-xs text-[#64748b] mt-0.5 leading-snug">
@@ -406,7 +425,7 @@ export const LedgerPage: React.FC = () => {
                       reason: ''
                     })
                   }
-                  className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-medium flex items-center gap-1 shrink-0 transition-colors shadow-xs"
+                  className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors shadow-2xs"
                   title="Reverse transaction creating mirror entries"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -414,65 +433,75 @@ export const LedgerPage: React.FC = () => {
                 </button>
               </div>
 
+              <Divider variant="single" />
+
               {/* Meta Info Box */}
-              <div className="p-2.5 rounded-lg bg-[#fafbfc] border border-[#e4e6eb] space-y-1.5 text-xs font-mono">
+              <div className="p-3 rounded-xl bg-[#f8fafc] border border-[#e4e7eb] space-y-1.5 text-xs font-mono">
                 <div className="flex justify-between text-[#64748b]">
                   <span>Type:</span>
-                  <span className="text-[#0a1317] font-bold">{selectedTx.transactionType}</span>
+                  <span className="text-[#0f172a] font-bold">{selectedTx.transactionType}</span>
                 </div>
                 <div className="flex justify-between text-[#64748b]">
                   <span>Currency:</span>
-                  <span className="text-[#0a1317] font-semibold">{selectedTx.currencyCode}</span>
+                  <span className="text-[#0f172a] font-semibold">{selectedTx.currencyCode}</span>
                 </div>
                 <div className="flex justify-between text-[#64748b]">
                   <span>Timestamp:</span>
-                  <span className="text-[#0a1317]">{formatDateTime(selectedTx.postedAt)}</span>
+                  <span className="text-[#0f172a]">{formatDateTime(selectedTx.postedAt)}</span>
                 </div>
               </div>
 
               {/* Accounts Split Table */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-[#0a1317]">Accounts Split</h3>
-                  <div className="text-[10px] font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 font-semibold flex items-center gap-1">
+              <div className="space-y-2.5">
+                <Divider variant="fill" align="start" contentClassName="flex w-full items-center justify-between normal-case tracking-normal">
+                  <span className="text-xs font-bold text-[#0f172a]">Accounts Split</span>
+                  <Chip variant="caption" color="lime">
                     <CheckCircle2 className="w-3 h-3" />
-                    <span>Verified</span>
-                  </div>
-                </div>
+                    Verified
+                  </Chip>
+                </Divider>
 
-                <div className="overflow-hidden border border-[#e4e6eb] rounded-lg">
+                <div className="overflow-hidden border border-[#e4e7eb] rounded-xl">
                   <table className="w-full text-xs text-left">
-                    <thead className="bg-[#f8fafc] text-[#64748b] text-[10px] uppercase font-semibold border-b border-[#e4e6eb]">
+                    <thead className="bg-[#f8fafc] text-[#64748b] text-[10px] uppercase font-semibold border-b border-[#e4e7eb]">
                       <tr>
                         <th className="px-2.5 py-2">Account</th>
                         <th className="px-2.5 py-2 text-right">Debit (Dr)</th>
                         <th className="px-2.5 py-2 text-right">Credit (Cr)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f0f2f5] font-mono text-xs">
-                      {selectedTx.entries?.map((entry: any) => (
-                        <tr key={entry.id} className="hover:bg-[#fafbfc]">
-                          <td className="px-2.5 py-2 font-semibold text-[#0a1317]">
-                            <div>{entry.account?.accountCode || entry.accountId}</div>
-                            <div className="text-[10px] text-[#8595a4] font-normal font-sans">
-                              {entry.account?.name}
-                            </div>
-                          </td>
-                          <td className="px-2.5 py-2 text-right text-emerald-700 font-bold">
-                            {entry.entryType === 'DEBIT' ? formatINR(entry.amountMinor) : '—'}
-                          </td>
-                          <td className="px-2.5 py-2 text-right text-blue-700 font-bold">
-                            {entry.entryType === 'CREDIT' ? formatINR(entry.amountMinor) : '—'}
-                          </td>
-                        </tr>
-                      ))}
+                    <tbody className="divide-y divide-[#f1f5f9] font-mono text-xs">
+                      {selectedTx.entries?.map((entry: any) => {
+                        const matchedAccount = entry.account || accounts.find((a: any) => a.id === entry.accountId);
+                        const accountCode = matchedAccount?.accountCode || entry.accountName || entry.accountId;
+                        const accountTitle = matchedAccount?.name;
+
+                        return (
+                          <tr key={entry.id} className="hover:bg-[#fafbfc]">
+                            <td className="px-2.5 py-2 font-semibold text-[#0f172a]">
+                              <div className="truncate max-w-[160px]">{accountCode}</div>
+                              {accountTitle ? (
+                                <div className="text-[10px] text-[#64748b] font-normal font-sans">
+                                  {accountTitle}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="px-2.5 py-2 text-right text-emerald-700 font-bold tabular-nums">
+                              {entry.entryType === 'DEBIT' ? formatINR(entry.amountMinor) : '—'}
+                            </td>
+                            <td className="px-2.5 py-2 text-right text-blue-700 font-bold tabular-nums">
+                              {entry.entryType === 'CREDIT' ? formatINR(entry.amountMinor) : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               </div>
             </>
           ) : (
-            <div className="p-8 text-center text-xs text-[#8595a4]">
+            <div className="p-8 text-center text-xs text-[#64748b]">
               Select a journal entry from the left list to inspect its double-entry postings.
             </div>
           )}
@@ -504,39 +533,33 @@ export const LedgerPage: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-[#0a1317] mb-1">
-                  Debit Account (Dr)
-                </label>
-                <select
-                  value={debitAccount}
-                  onChange={(e) => setDebitAccount(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-[#d1d5db] rounded-lg text-[#0a1317] focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] focus:outline-none"
-                >
-                  <option value="1000-BANK">1000 - BANK (Company Main Account)</option>
-                  <option value="1100-META-PREPAYMENT">1100 - META-PREPAYMENT (Ad Account Balance)</option>
-                  <option value="2000-CLIENT-WALLETS">2000 - CLIENT-WALLETS (Client Deposits)</option>
-                  <option value="2100-VENDOR-PAYABLE">2100 - VENDOR-PAYABLE (Vendor Credit Liability)</option>
-                  <option value="4000-REVENUE">4000 - REVENUE (Agency Fee & Margin)</option>
-                </select>
-              </div>
+              <SimpleComboBox
+                label="Debit Account (Dr)"
+                value={debitAccount}
+                onChange={(val) => setDebitAccount(val || '1000-BANK')}
+                searchable={false}
+                options={[
+                  { value: '1000-BANK', label: '1000 - BANK', description: 'Company Main Account' },
+                  { value: '1100-META-PREPAYMENT', label: '1100 - META-PREPAYMENT', description: 'Ad Account Balance' },
+                  { value: '2000-CLIENT-WALLETS', label: '2000 - CLIENT-WALLETS', description: 'Client Deposits' },
+                  { value: '2100-VENDOR-PAYABLE', label: '2100 - VENDOR-PAYABLE', description: 'Vendor Credit Liability' },
+                  { value: '4000-REVENUE', label: '4000 - REVENUE', description: 'Agency Fee & Margin' },
+                ]}
+              />
 
-              <div>
-                <label className="block text-xs font-medium text-[#0a1317] mb-1">
-                  Credit Account (Cr)
-                </label>
-                <select
-                  value={creditAccount}
-                  onChange={(e) => setCreditAccount(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-[#d1d5db] rounded-lg text-[#0a1317] focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0] focus:outline-none"
-                >
-                  <option value="2000-CLIENT-WALLETS">2000 - CLIENT-WALLETS (Client Deposits)</option>
-                  <option value="1000-BANK">1000 - BANK (Company Main Account)</option>
-                  <option value="1100-META-PREPAYMENT">1100 - META-PREPAYMENT (Ad Account Balance)</option>
-                  <option value="2100-VENDOR-PAYABLE">2100 - VENDOR-PAYABLE (Vendor Credit Liability)</option>
-                  <option value="4000-REVENUE">4000 - REVENUE (Agency Fee & Margin)</option>
-                </select>
-              </div>
+              <SimpleComboBox
+                label="Credit Account (Cr)"
+                value={creditAccount}
+                onChange={(val) => setCreditAccount(val || '2000-CLIENT-WALLETS')}
+                searchable={false}
+                options={[
+                  { value: '2000-CLIENT-WALLETS', label: '2000 - CLIENT-WALLETS', description: 'Client Deposits' },
+                  { value: '1000-BANK', label: '1000 - BANK', description: 'Company Main Account' },
+                  { value: '1100-META-PREPAYMENT', label: '1100 - META-PREPAYMENT', description: 'Ad Account Balance' },
+                  { value: '2100-VENDOR-PAYABLE', label: '2100 - VENDOR-PAYABLE', description: 'Vendor Credit Liability' },
+                  { value: '4000-REVENUE', label: '4000 - REVENUE', description: 'Agency Fee & Margin' },
+                ]}
+              />
 
               <div>
                 <label className="block text-xs font-medium text-[#0a1317] mb-1">

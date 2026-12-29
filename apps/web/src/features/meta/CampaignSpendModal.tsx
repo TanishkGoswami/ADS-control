@@ -3,6 +3,8 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { BarChart3, Calendar, RefreshCw, Target, Wallet, X, AlertCircle } from 'lucide-react';
 import { fetchAdAccountCampaignsApi, fetchCampaignSpendReportApi } from '../../lib/api';
 import { HelpGuideButton } from '../../components/HelpGuideButton';
+import { DateRangePickerField } from '../../components/date-picker/date-calendar';
+import { SimpleComboBox } from '../../components/combobox/combobox';
 
 interface AdAccountOption {
   id: string;
@@ -195,59 +197,54 @@ export const CampaignSpendModal: React.FC<CampaignSpendModalProps> = ({
         {/* Filters */}
         <div className="px-5 py-3 border-b border-[#e2e8f0] bg-white space-y-2.5">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-            <div className="md:col-span-4 space-y-1">
-              <label className="block text-[11px] font-semibold text-[#475569]">Ad Account</label>
-              <select
+            <div className="md:col-span-4">
+              <SimpleComboBox
+                label="Ad Account"
                 value={selectedAccountId}
-                onChange={(e) => setSelectedAccountId(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs border border-[#cbd5e1] rounded-[5px] bg-white focus:outline-none focus:border-[#0064e0]"
-              >
-                {adAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.internalAlias || acc.name} ({acc.metaAdAccountId})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="md:col-span-4 space-y-1">
-              <label className="block text-[11px] font-semibold text-[#475569]">
-                Specific Campaign {loadingCampaigns && <span className="text-[#0064e0] font-normal">(loading...)</span>}
-              </label>
-              <select
-                value={selectedCampaignId}
-                onChange={(e) => setSelectedCampaignId(e.target.value)}
-                disabled={loadingCampaigns}
-                className="w-full px-2.5 py-1.5 text-xs border border-[#cbd5e1] rounded-[5px] bg-white focus:outline-none focus:border-[#0064e0] disabled:bg-slate-50"
-              >
-                <option value="ALL">All Campaigns ({campaigns.length})</option>
-                {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} [{c.status}]
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="md:col-span-2 space-y-1">
-              <label className="block text-[11px] font-semibold text-[#475569]">From Date</label>
-              <input
-                type="date"
-                value={fromDate}
-                max={toDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="w-full px-2 py-1.5 text-xs border border-[#cbd5e1] rounded-[5px] focus:outline-none focus:border-[#0064e0]"
+                onChange={setSelectedAccountId}
+                placeholder="Select ad account"
+                options={adAccounts.map((acc) => ({
+                  value: acc.id,
+                  label: acc.internalAlias || acc.name,
+                  description: acc.metaAdAccountId,
+                }))}
               />
             </div>
 
-            <div className="md:col-span-2 space-y-1">
-              <label className="block text-[11px] font-semibold text-[#475569]">To Date</label>
-              <input
-                type="date"
-                value={toDate}
-                min={fromDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="w-full px-2 py-1.5 text-xs border border-[#cbd5e1] rounded-[5px] focus:outline-none focus:border-[#0064e0]"
+            <div className="md:col-span-4">
+              <SimpleComboBox
+                label={
+                  <>
+                    Specific Campaign {loadingCampaigns && <span className="text-[#0064e0] font-normal">(loading...)</span>}
+                  </>
+                }
+                value={selectedCampaignId}
+                onChange={setSelectedCampaignId}
+                disabled={loadingCampaigns}
+                placeholder="All Campaigns"
+                options={[
+                  { value: 'ALL', label: `All Campaigns (${campaigns.length})` },
+                  ...campaigns.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    description: c.status,
+                  })),
+                ]}
+              />
+            </div>
+
+            <div className="md:col-span-4 space-y-1">
+              <label className="block text-[11px] font-semibold text-[#475569]">Date Range</label>
+              <DateRangePickerField
+                from={fromDate}
+                to={toDate}
+                onChange={(nextFrom, nextTo) => {
+                  setFromDate(nextFrom);
+                  setToDate(nextTo);
+                }}
+                ariaLabel="Campaign spend date range"
+                clearable={false}
+                className="w-full"
               />
             </div>
           </div>
