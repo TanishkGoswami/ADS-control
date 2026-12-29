@@ -41,7 +41,7 @@ export interface UserProfileDto extends BaseEntity {
   status: string;
 }
 
-export type SessionKind = 'WEB' | 'EXTENSION';
+export type SessionKind = 'WEB' | 'EXTENSION' | 'API_KEY';
 
 export interface AuthPrincipal {
   userId: string;
@@ -49,6 +49,30 @@ export interface AuthPrincipal {
   role: string;
   sessionKind: SessionKind;
   deviceId?: string;
+  apiKeyId?: string;
+  scopes?: string[];
+}
+
+export interface DeveloperApiKeyDto {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  status: string;
+  lastUsedAt?: string | Date | null;
+  expiresAt?: string | Date | null;
+  createdAt: string | Date;
+}
+
+export interface DeveloperWebhookDto {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  status: string;
+  lastDeliveredAt?: string | Date | null;
+  lastFailureAt?: string | Date | null;
+  createdAt: string | Date;
 }
 
 export interface ExtensionPairingClaim {

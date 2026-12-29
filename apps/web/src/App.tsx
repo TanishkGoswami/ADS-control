@@ -14,6 +14,7 @@ import { ReconciliationPage } from './features/reconciliation/ReconciliationPage
 import { AlertsPage } from './features/alerts/AlertsPage';
 import { AuditPage } from './features/audit/AuditPage';
 import { TeamManagementPage } from './features/team/TeamManagementPage';
+import { DeveloperApiPage } from './features/developer/DeveloperApiPage';
 import { MetaCallbackPage } from './features/meta/MetaCallbackPage';
 import { AuthProvider, useAuth } from './features/auth/AuthContext';
 import { LoginPage } from './features/auth/LoginPage';
@@ -113,6 +114,7 @@ const AppRoutes: React.FC = () => {
             <Route path="/finance" element={canAccessFinance ? <LedgerPage /> : <Navigate to="/" replace />} />
             <Route path="/reconciliation" element={canAccessFinance ? <ReconciliationPage /> : <Navigate to="/" replace />} />
             <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/developer-api" element={isAdmin ? <DeveloperApiPage /> : <Navigate to="/" replace />} />
             <Route path="/audit" element={canAccessFinance ? <AuditPage /> : <Navigate to="/" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

@@ -19,6 +19,7 @@ import { TelemetryService } from './common/telemetry.service';
 
 import { CacheModule } from './common/cache/cache.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
+import { DeveloperModule } from './modules/developer/developer.module';
 
 @Module({
   imports: [
@@ -38,7 +39,8 @@ import { RealtimeModule } from './modules/realtime/realtime.module';
     MetaFundingModule,
     ReconciliationModule,
     AlertsModule,
-    ReportsModule
+    ReportsModule,
+    DeveloperModule
   ],
   controllers: [AppController],
   providers: [TelemetryService]

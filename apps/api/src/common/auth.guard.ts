@@ -83,6 +83,26 @@ export class AuthGuard implements CanActivate {
       });
       if (device && device.user.role !== 'CLIENT' && !device.revokedAt && device.expiresAt > now && device.user.status === 'ACTIVE' && device.organization.status === 'ACTIVE') {
         actor = { userId: device.userId, organizationId: device.organizationId, role: device.user.role, sessionKind: 'EXTENSION', deviceId: device.id };
+      } else {
+        const apiKey = await this.prisma.developerApiKey.findUnique({
+          where: { keyHash: tokenHash },
+          include: { organization: true }
+        });
+        if (apiKey && apiKey.status === 'ACTIVE' && !apiKey.revokedAt && (!apiKey.expiresAt || apiKey.expiresAt > now) && apiKey.organization.status === 'ACTIVE') {
+          actor = {
+            userId: `api-key:${apiKey.id}`,
+            organizationId: apiKey.organizationId,
+            role: 'API_KEY',
+            sessionKind: 'API_KEY',
+            apiKeyId: apiKey.id,
+            scopes: apiKey.scopes || []
+          };
+          const lastUpdated = lastSeenDebounce.get(apiKey.id) || 0;
+          if (Date.now() - lastUpdated > DEBOUNCE_INTERVAL_MS) {
+            lastSeenDebounce.set(apiKey.id, Date.now());
+            this.prisma.developerApiKey.update({ where: { id: apiKey.id }, data: { lastUsedAt: now } }).catch(() => {});
+          }
+        }
       }
     }
 
@@ -95,11 +115,30 @@ export class AuthGuard implements CanActivate {
 
   private authorize(context: ExecutionContext, actor: AuthPrincipal): boolean {
     const targets = [context.getHandler(), context.getClass()];
+    const request = context.switchToHttp().getRequest<any>();
+    const requiredScopes = this.reflector.getAllAndOverride<string[]>('auth:scopes', targets) || [];
+
     if ((actor.role === 'CLIENT' && !this.reflector.getAllAndOverride('auth:client-allowed', targets)) ||
         (this.reflector.getAllAndOverride('auth:admin-only', targets) && (actor.role !== 'ADMIN' || actor.sessionKind !== 'WEB'))) {
       throw new ForbiddenException('Access denied');
     }
-    context.switchToHttp().getRequest().actor = actor;
+
+    if (actor.sessionKind === 'API_KEY') {
+      const path = String(request.path || request.url || '');
+      const method = String(request.method || 'GET').toUpperCase();
+      const allowApiKey = this.reflector.getAllAndOverride<boolean>('auth:api-key', targets) || path.startsWith('/api/v1/developer/public');
+      if (!allowApiKey) throw new ForbiddenException('API key access is not allowed for this endpoint');
+      if (requiredScopes.length > 0) {
+        const has = requiredScopes.some((scope) => (actor.scopes || []).includes(scope));
+        if (!has) throw new ForbiddenException('API key scope does not allow this action');
+      }
+      // basic write safety for read-only keys on public endpoints
+      if (path.startsWith('/api/v1/developer/public') && !['GET','HEAD','OPTIONS'].includes(method) && !requiredScopes.length) {
+        throw new ForbiddenException('API key scope required');
+      }
+    }
+
+    request.actor = actor;
     return true;
   }
 }
