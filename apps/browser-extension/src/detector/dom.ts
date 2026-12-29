@@ -25,9 +25,12 @@ function findModalDialog(doc: ReadableDocument): ReadableElement | null {
   if (explicitSignal) return explicitSignal;
 
   const paymentText = /\b(?:review your payment|confirm (?:your )?payment|complete payment|add funds|pay now|this card will be verified|payment (?:request|successful|unsuccessful|failed|complete|pending|received|cancelled|canceled)|upi|scan (?:the )?qr|funds (?:added|have been added)|you(?:'ve| have) added|transaction (?:complete|failed)|qr code expired|credit or debit card|debit or credit card|net ?banking|verify (?:your )?payment|one-time password|enter otp|3d secure|bank verification|unable to process|card declined)\b|add\s*(?:₹|inr|rs\.?)\s*\d/i;
+  const priorityText = /\b(?:complete payment|scan (?:the )?qr|payment (?:successful|unsuccessful|failed|complete|received)|funds (?:added|have been added)|you(?:'ve| have) added|review your payment|enter otp|one-time password|verify (?:your )?payment|3d secure|qr code expired)\b/i;
   const selectors = '[role="dialog"], [aria-modal="true"], dialog[open], div[class*="PaymentDialog"]';
-  const candidates = Array.from(doc.querySelectorAll?.(selectors) ?? []).filter(visible);
-  return candidates.reverse().find((element) => paymentText.test(element.textContent ?? '')) ?? null;
+  const candidates = Array.from(doc.querySelectorAll?.(selectors) ?? []).filter(visible).reverse();
+  return candidates.find((element) => priorityText.test(element.textContent ?? ''))
+    ?? candidates.find((element) => paymentText.test(element.textContent ?? ''))
+    ?? null;
 }
 
 function extractModalAccount(root: ReadableElement): { id?: string; name?: string } {
@@ -102,7 +105,7 @@ export function parseInrAmount(text?: string): { amountText: string; amountMinor
 const SENSITIVE_INPUT_PATTERN = /\b(?:card|cc[-_]?|pan|cvv|cvc|csc|expir|otp|pin|passcode|password|security.?code|holder|month|year|postal|zip|gst|tax|phone|mobile|email|upi.?id|vpa)\b/i;
 const STRICT_LABEL_SENSITIVE_PATTERN = /\b(?:card\s*(?:number|holder|name)|cvv|cvc|csc|expir|otp|one-time|passcode|password|security\s*code|gst\s*(?:number|in)?|tax\s*id|upi\s*id|vpa|postal|zip|billing\s*address|phone|mobile|email)\b/i;
 
-function isSafeAmountInput(el: ReadableElement, modal?: ReadableElement): boolean {
+export function isSafeAmountInput(el: ReadableElement, modal?: ReadableElement): boolean {
   const inputType = (el.type || el.getAttribute('type') || '').toLowerCase();
   if (['password', 'hidden', 'radio', 'checkbox', 'email', 'tel', 'search', 'submit', 'button', 'file', 'date'].includes(inputType)) return false;
   const descriptors = [
@@ -133,9 +136,17 @@ function isSafeAmountInput(el: ReadableElement, modal?: ReadableElement): boolea
   return false;
 }
 
-function extractModalAmount(modal: ReadableElement): { amount?: { amountText: string; amountMinor: string; currencyCode: 'INR' }; hasAmountInput: boolean } {
+export function isActiveAmountInput(doc: ReadableDocument, el: ReadableElement | null): boolean {
+  if (!el || el.tagName?.toUpperCase() !== 'INPUT') return false;
+  const modal = findModalDialog(doc);
+  if (!modal) return false;
+  if (typeof (modal as any).contains === 'function' && !(modal as any).contains(el)) return false;
+  return isSafeAmountInput(el, modal);
+}
+
+function extractModalAmount(modal: ReadableElement, qrVisible = false): { amount?: { amountText: string; amountMinor: string; currencyCode: 'INR' }; hasAmountInput: boolean } {
   const explicitEl = modal.querySelector('[data-ads-control-signal="amount"]');
-  const explicitIsInput = Boolean(explicitEl && (explicitEl.tagName?.toUpperCase() === 'INPUT' || typeof explicitEl.value === 'string') && isSafeAmountInput(explicitEl, modal));
+  const explicitIsInput = Boolean(!qrVisible && explicitEl && (explicitEl.tagName?.toUpperCase() === 'INPUT' || typeof explicitEl.value === 'string') && isSafeAmountInput(explicitEl, modal));
   if (explicitEl && explicitIsInput) {
     const rawVal = (typeof explicitEl.value === 'string' ? explicitEl.value : explicitEl.getAttribute('value') || '').trim();
     const parsed = rawVal ? parseInrAmount(rawVal.includes('₹') || /INR/i.test(rawVal) ? rawVal : `₹${rawVal}`) : undefined;
@@ -146,24 +157,43 @@ function extractModalAmount(modal: ReadableElement): { amount?: { amountText: st
   if (explicitParsed) return { amount: { ...explicitParsed, currencyCode: 'INR' }, hasAmountInput: false };
 
   // Strategy 0: Safe INR amount <input> inside Meta's Add Funds / Card / Net Banking modal.
-  // When an editable amount <input> exists, it is the SINGLE source of truth — clearing it never falls back to static default text.
-  const inputs = Array.from(modal.querySelectorAll?.('input') ?? []);
-  const amountInputs = inputs.filter((input) => visible(input) && isSafeAmountInput(input, modal));
-  if (amountInputs.length > 0) {
-    for (const input of amountInputs) {
-      const rawVal = (typeof input.value === 'string' ? input.value : input.getAttribute('value') || '').trim();
-      if (!rawVal || rawVal.length > 16 || /[/-]/.test(rawVal)) continue;
-      const digitsOnly = rawVal.replace(/[^\d]/g, '');
-      if (!digitsOnly || digitsOnly.length > 9) continue;
-      const parsed = parseInrAmount(rawVal.includes('₹') || /INR/i.test(rawVal) ? rawVal : `₹${rawVal}`);
-      if (parsed) return { amount: { ...parsed, currencyCode: 'INR' }, hasAmountInput: true };
+  // Skipped on Screen 2 (qrVisible) because QR confirmation screens never have an editable amount input —
+  // only stale background inputs from Screen 1.
+  if (!qrVisible) {
+    const inputs = Array.from(modal.querySelectorAll?.('input') ?? []);
+    const amountInputs = inputs.filter((input) => visible(input) && isSafeAmountInput(input, modal));
+    if (amountInputs.length > 0) {
+      for (const input of amountInputs) {
+        const rawVal = (typeof input.value === 'string' ? input.value : input.getAttribute('value') || '').trim();
+        if (!rawVal || rawVal.length > 16 || /[/-]/.test(rawVal)) continue;
+        const digitsOnly = rawVal.replace(/[^\d]/g, '');
+        if (!digitsOnly || digitsOnly.length > 9) continue;
+        const parsed = parseInrAmount(rawVal.includes('₹') || /INR/i.test(rawVal) ? rawVal : `₹${rawVal}`);
+        if (parsed) return { amount: { ...parsed, currencyCode: 'INR' }, hasAmountInput: true };
+      }
+      return { amount: undefined, hasAmountInput: true };
     }
-    return { amount: undefined, hasAmountInput: true };
   }
 
-  const candidates = modal.querySelectorAll?.('h1, h2, h3, h4, div, span, b, strong, p') ?? [];
+  const candidates = Array.from(modal.querySelectorAll?.('h1, h2, h3, h4, div, span, b, strong, p') ?? []).filter(visible);
 
-  // Strategy 1: Look for elements with explicit ₹ or INR
+  // Strategy 1a: When QR / Complete Payment is visible, prefer the exact standalone currency label
+  // (e.g. "₹99.00" heading/leaf) and prefer nodes near "Complete payment" / "Scan QR" over earlier wrapper text.
+  if (qrVisible) {
+    const exactLeaf = candidates
+      .filter((el) => {
+        const text = el.textContent?.trim() || '';
+        return text.length > 0 && text.length <= 24 && /^(?:₹|INR|Rs\.?)\s*\d[\d,]*(?:\.\d{1,2})?$/i.test(text);
+      })
+      .reverse()
+      .find((el) => parseInrAmount(el.textContent?.trim() || ''));
+    if (exactLeaf) {
+      const parsed = parseInrAmount(exactLeaf.textContent?.trim() || '');
+      if (parsed) return { amount: { ...parsed, currencyCode: 'INR' }, hasAmountInput: false };
+    }
+  }
+
+  // Strategy 1b: Look for visible elements with explicit ₹ or INR
   for (const el of candidates) {
     const text = el.textContent?.trim() || '';
     if (!text || text.length > 50) continue;
@@ -363,7 +393,7 @@ export function parseDomSignals(documentLike: ReadableDocument, rules: DetectorR
   const dialogState = stateFor(dialog, rules, Boolean(cardInfo.cardLast4), selectedRadio);
   const qrVisible = Boolean(first(dialog, rules.selectors.qr)) || dialogState === 'qr-active';
   const accountInfo = extractModalAccount(dialog);
-  const { amount, hasAmountInput } = extractModalAmount(dialog);
+  const { amount, hasAmountInput } = extractModalAmount(dialog, qrVisible);
   const paymentMethod = extractPaymentMethod(dialog, Boolean(cardInfo.cardLast4), selectedRadio, qrVisible);
   const isCardOrBank = selectedRadio.kind === 'CARD' || selectedRadio.kind === 'NET_BANKING'
     || Boolean(cardInfo.cardLast4) || /card|net ?bank/i.test(paymentMethod);
