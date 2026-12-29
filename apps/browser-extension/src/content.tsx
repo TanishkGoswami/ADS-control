@@ -1,4 +1,5 @@
 import styles from './overlay/styles.css?inline';
+import { isActiveAmountInput } from './detector/dom.ts';
 import { evaluateDetection, isDetectionEvidence } from './detector/evaluate.ts';
 import { isApprovedBillingUrl } from './detector/url.ts';
 import { renderOverlay } from './overlay/Overlay.tsx';
@@ -361,11 +362,8 @@ if (window.top === window && !scope.adsControlCompanionLoaded) {
   window.addEventListener('popstate', startForRoute);
   document.addEventListener('input', (event) => {
     const target = event.target as HTMLElement | null;
-    if (target?.tagName === 'INPUT') {
-      const inputType = ((target as HTMLInputElement).type || '').toLowerCase();
-      if (!['radio', 'checkbox', 'password', 'hidden'].includes(inputType)) {
-        userEditedAmountInModal = true;
-      }
+    if (target && isActiveAmountInput(document, target as unknown as Parameters<typeof isActiveAmountInput>[1])) {
+      userEditedAmountInModal = true;
     }
     scheduleInspect();
   }, true);

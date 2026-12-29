@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { isActiveAmountInput } from '../src/detector/dom.ts';
 import { evaluateDetection, isDetectionEvidence } from '../src/detector/evaluate.ts';
 import { extractUrlAccountId, isApprovedBillingUrl } from '../src/detector/url.ts';
 import type { ReadableDocument, ReadableElement } from '../src/detector/types.ts';
@@ -354,4 +355,179 @@ test('Add Funds modal treats amount <input> as single source of truth (never fal
   assert.equal(typed.cardLast4, '4242');
   assert.equal(typed.qrVisible, false);
   assert.equal(isDetectionEvidence(typed), true);
+});
+
+test('isActiveAmountInput returns true only for the amount input inside the payment dialog', () => {
+  const amountLabelWrap = {
+    textContent: 'Amount to add ₹',
+    parentElement: null,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const amountInput = {
+    tagName: 'INPUT',
+    type: 'text',
+    parentElement: amountLabelWrap,
+    getAttribute: (name: string) => (name === 'type' ? 'text' : null),
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const cardInput = {
+    tagName: 'INPUT',
+    type: 'text',
+    parentElement: null,
+    getAttribute: (name: string) => (name === 'placeholder' ? 'Card number' : name === 'type' ? 'text' : null),
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const outsideInput = {
+    tagName: 'INPUT',
+    type: 'text',
+    parentElement: null,
+    getAttribute: (name: string) => (name === 'aria-label' ? 'Amount' : null),
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const dialog = {
+    textContent: 'Add funds Amount to add ₹92,675.00 Credit or debit card',
+    contains: (el: ReadableElement) => el === amountInput || el === cardInput,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const doc = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => (sel.includes('[role="dialog"]') ? [dialog] : [])
+  } as unknown as ReadableDocument;
+
+  assert.equal(isActiveAmountInput(doc, amountInput), true);
+  assert.equal(isActiveAmountInput(doc, cardInput), false);
+  assert.equal(isActiveAmountInput(doc, outsideInput), false);
+});
+
+test('UPI QR Screen 2 reads displayed ₹99.00 instead of stale Screen 1 default <input>', () => {
+  const amountFieldWrap = {
+    textContent: 'Amount to add ₹',
+    parentElement: null,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const staleInput = {
+    tagName: 'INPUT',
+    type: 'text',
+    value: '93,945.00',
+    textContent: '',
+    parentElement: amountFieldWrap,
+    getAttribute: (name: string) => (name === 'type' ? 'text' : null),
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const qrCanvas = {
+    tagName: 'CANVAS',
+    textContent: '',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const amountHeading = {
+    tagName: 'DIV',
+    textContent: '₹99.00',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const qrDialog = {
+    textContent: 'Complete payment ₹99.00 Shwet Chourey (9891300914332393)',
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: (sel: string) => (sel.includes('canvas') ? qrCanvas : null),
+    querySelectorAll: (sel: string) => {
+      if (sel === 'input') return [staleInput];
+      if (sel.includes('canvas')) return [qrCanvas];
+      if (sel.includes('h1')) return [amountHeading];
+      return [];
+    }
+  } as unknown as ReadableElement;
+  const doc = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => (sel.includes('[role="dialog"]') ? [qrDialog] : [])
+  } as unknown as ReadableDocument;
+
+  const detected = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=9891300914332393', doc);
+  assert.ok(detected);
+  assert.equal(detected.qrVisible, true);
+  assert.equal(detected.amountMinor, '9900');
+  assert.equal(detected.amountText, '₹99.00');
+  assert.equal(detected.paymentMethod, 'UPI');
+});
+
+test('UPI QR Screen 2 ignores hidden or earlier Screen 1 ₹93,945.00 text and reads ₹99.00', () => {
+  const hiddenScreen1Amt = {
+    tagName: 'SPAN',
+    textContent: '₹93,945.00',
+    checkVisibility: () => false,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const earlierWrapperAmt = {
+    tagName: 'DIV',
+    textContent: 'Previous ₹93,945.00',
+    checkVisibility: () => true,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const qrAmountHeading = {
+    tagName: 'DIV',
+    textContent: '₹99.00',
+    checkVisibility: () => true,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const qrCanvas = {
+    tagName: 'CANVAS',
+    textContent: '',
+    checkVisibility: () => true,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  } as unknown as ReadableElement;
+  const qrDialog = {
+    textContent: 'Complete payment ₹99.00 Shwet Chourey (9891300914332393)',
+    checkVisibility: () => true,
+    getAttribute: () => null,
+    matches: () => false,
+    querySelector: (sel: string) => (sel.includes('canvas') ? qrCanvas : null),
+    querySelectorAll: (sel: string) => {
+      if (sel.includes('canvas')) return [qrCanvas];
+      if (sel.includes('h1')) return [hiddenScreen1Amt, earlierWrapperAmt, qrAmountHeading];
+      return [];
+    }
+  } as unknown as ReadableElement;
+  const doc = {
+    querySelector: () => null,
+    querySelectorAll: (sel: string) => (sel.includes('[role="dialog"]') ? [qrDialog] : [])
+  } as unknown as ReadableDocument;
+
+  const detected = evaluateDetection('https://adsmanager.facebook.com/billing_hub?act=9891300914332393', doc);
+  assert.ok(detected);
+  assert.equal(detected.amountMinor, '9900');
+  assert.equal(detected.amountText, '₹99.00');
 });

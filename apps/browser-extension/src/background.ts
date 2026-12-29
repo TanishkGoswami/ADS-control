@@ -284,12 +284,12 @@ async function context(evidence: DetectionEvidence) {
 
 function canonicalPaymentMethod(evidence: DetectionEvidence): 'UPI_QR' | 'UPI_ID' | 'CREDIT_CARD' | 'DEBIT_CARD' | 'CARD' | 'NET_BANKING' | undefined {
   const raw = (evidence.paymentMethod || '').toLowerCase();
-  if (evidence.qrVisible) return 'UPI_QR';
   if (evidence.cardLast4) {
     if (raw.includes('credit card')) return 'CREDIT_CARD';
     if (raw.includes('debit card')) return 'DEBIT_CARD';
     return 'CARD';
   }
+  if (evidence.qrVisible) return 'UPI_QR';
   if (raw.includes('qr')) return 'UPI_QR';
   if (raw.includes('credit card')) return 'CREDIT_CARD';
   if (raw.includes('debit card')) return 'DEBIT_CARD';
