@@ -79,6 +79,19 @@ export function ClientPortalPage() {
   }
   const chart = [...daily].sort(([a], [b]) => a.localeCompare(b)).map(([date, spend]) => ({ date, spend }));
   const spend = available.reduce((sum, campaign) => sum + (campaign.totals?.spend ?? 0), 0);
+  const totalFund = data?.wallet ? Number(data.wallet.balanceMinor) / 100 : null;
+  const remainingFund = totalFund != null ? Math.max(0, totalFund - spend) : null;
+  const remainingPct = totalFund != null && totalFund > 0 && remainingFund != null
+    ? Math.round((remainingFund / totalFund) * 100)
+    : null;
+  const configuredDailyBudget = campaigns
+    .filter((campaign) => String(campaign.status || '').toUpperCase() === 'ACTIVE' && campaign.dailyBudgetMinor)
+    .reduce((sum, campaign) => sum + Number(campaign.dailyBudgetMinor || 0) / 100, 0);
+  const activeSpendDays = chart.filter((point) => point.spend > 0).length;
+  const avgDailySpend = activeSpendDays > 0 ? spend / activeSpendDays : 0;
+  const dailyBurnRate = configuredDailyBudget > 0 ? configuredDailyBudget : avgDailySpend;
+  const estimatedDaysLeft =
+    remainingFund != null && dailyBurnRate > 0 ? Math.floor(remainingFund / dailyBurnRate) : null;
   const money = (value: number, code = currency || data?.wallet?.currencyCode || 'INR') =>
     new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format(value);
   const lastChecked = available.flatMap((campaign) => campaign.checkedAt ? [campaign.checkedAt] : []).sort()[0];
@@ -160,14 +173,24 @@ export function ClientPortalPage() {
               </p></div>
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Available wallet balance</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{data.wallet ? money(Number(data.wallet.balanceMinor) / 100, data.wallet.currencyCode) : '—'}</p></div>
-            <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Remaining fund</p>
+            <div className="bg-white p-4">
+              <p className="text-xs font-semibold text-slate-600">Remaining fund</p>
               <p className="mt-1 text-2xl font-bold tabular-nums text-[#0064e0]">
-                {data.wallet
-                  ? money(Math.max(0, Number(data.wallet.balanceMinor) / 100 - spend), data.wallet.currencyCode)
-                  : '—'}
+                {remainingFund != null ? money(remainingFund, data.wallet?.currencyCode || currency) : '—'}
               </p>
-              {data.wallet && (
-                <p className="mt-0.5 text-[11px] text-slate-500">Wallet minus period spend</p>
+              {remainingFund != null && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {remainingPct != null ? `${remainingPct}% left` : 'Left to spend'}
+                  {estimatedDaysLeft != null && dailyBurnRate > 0 && (
+                    <>
+                      {' · '}
+                      <strong className={estimatedDaysLeft <= 3 ? 'text-rose-600' : 'text-slate-700'}>
+                        ~{estimatedDaysLeft} {estimatedDaysLeft === 1 ? 'day' : 'days'} left
+                      </strong>
+                      {` at ${money(dailyBurnRate, data.wallet?.currencyCode || currency)}/day`}
+                    </>
+                  )}
+                </p>
               )}
             </div>
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Link clicks</p>
