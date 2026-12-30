@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { AuthPrincipal } from '@ads-control/shared';
 import { CurrentActor } from '../../common/current-actor.decorator';
 import { AllowApiKey, ApiScopes } from '../../common/api-key.decorators';
+import { PrismaService } from '../../common/prisma.service';
+import { CacheService } from '../../common/cache/cache.service';
 import { ClientsService } from '../clients/clients.service';
 import { VendorsService } from '../vendors/vendors.service';
 import { LedgerService } from '../ledger/ledger.service';
@@ -15,6 +17,8 @@ import { ReconciliationService } from '../reconciliation/reconciliation.service'
 @AllowApiKey()
 export class DeveloperPublicController {
   constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
     private readonly clients: ClientsService,
     private readonly vendors: VendorsService,
     private readonly ledger: LedgerService,
@@ -34,6 +38,210 @@ export class DeveloperPublicController {
   @ApiOperation({ summary: 'List clients' })
   listClients(@CurrentActor() actor: AuthPrincipal) {
     return this.clients.getClients(actor.organizationId, undefined, 'ADMIN');
+  }
+
+  @Post('clients')
+  @ApiScopes('clients:write')
+  @ApiOperation({ summary: 'Idempotently create or update a client by clientReference (for CRM sync)' })
+  async upsertClient(
+    @CurrentActor() actor: AuthPrincipal,
+    @Body()
+    body: {
+      clientReference?: string;
+      name?: string;
+      companyName?: string | null;
+      email?: string | null;
+      phone?: string | null;
+    }
+  ) {
+    const clientReference = String(body?.clientReference || '').trim();
+    const name = String(body?.name || '').trim();
+    if (!clientReference || !name) {
+      throw new BadRequestException('clientReference and name are required');
+    }
+
+    const orgId = await this.prisma.resolveOrgId(actor.organizationId);
+    const existing = await this.prisma.client.findFirst({
+      where: { organizationId: orgId, clientReference },
+      include: { wallet: true }
+    });
+
+    if (existing) {
+      const updated = await this.clients.updateClient(orgId, existing.id, {
+        name,
+        companyName: body.companyName ?? undefined,
+        email: body.email ?? undefined,
+        phone: body.phone ?? undefined
+      });
+      return { action: 'updated', client: updated };
+    }
+
+    const created = await this.clients.createClient(orgId, {
+      clientReference,
+      name,
+      companyName: body.companyName || undefined,
+      email: body.email || undefined,
+      phone: body.phone || undefined
+    });
+    return { action: 'created', client: created };
+  }
+
+  @Post('clients/assign-access')
+  @ApiScopes('clients:write')
+  @ApiOperation({ summary: 'Grant an ADS Control user (by email) access to a Meta Ad Account (additive)' })
+  async assignManagerAccess(
+    @CurrentActor() actor: AuthPrincipal,
+    @Body()
+    body: {
+      managerEmail?: string;
+      metaAdAccountId?: string;
+      accessRole?: string;
+    }
+  ) {
+    const email = String(body?.managerEmail || '').trim().toLowerCase();
+    const rawAccountId = String(body?.metaAdAccountId || '').trim().replace(/^act_/, '');
+    if (!email || !rawAccountId) {
+      throw new BadRequestException('managerEmail and metaAdAccountId are required');
+    }
+
+    const orgId = await this.prisma.resolveOrgId(actor.organizationId);
+    const user = await this.prisma.userProfile.findFirst({
+      where: { organizationId: orgId, email }
+    });
+    if (!user) {
+      throw new NotFoundException(`No ADS Control user found with email ${email}`);
+    }
+
+    const adAccount = await this.prisma.adAccount.findFirst({
+      where: {
+        organizationId: orgId,
+        OR: [{ metaAdAccountId: rawAccountId }, { metaAdAccountId: `act_${rawAccountId}` }]
+      }
+    });
+    if (!adAccount) {
+      throw new NotFoundException(`No Ad Account found for Meta ID ${rawAccountId}`);
+    }
+
+    const accessRole = body.accessRole?.trim() || 'OWNER';
+    const access = await this.prisma.userAdAccountAccess.upsert({
+      where: { userId_adAccountId: { userId: user.id, adAccountId: adAccount.id } },
+      update: { accessRole },
+      create: {
+        organizationId: orgId,
+        userId: user.id,
+        adAccountId: adAccount.id,
+        accessRole
+      }
+    });
+
+    await this.cache.delPattern('users:*');
+    await this.cache.delPattern('meta:*');
+    await this.cache.delPattern('clients:*');
+
+    return {
+      assigned: true,
+      accessId: access.id,
+      userId: user.id,
+      userEmail: user.email,
+      adAccountId: adAccount.id,
+      metaAdAccountId: adAccount.metaAdAccountId
+    };
+  }
+
+  @Get('spend-summary')
+  @ApiScopes('meta:read')
+  @ApiOperation({ summary: 'Aggregated client wallet & Meta ad account spend summary (for CRM Sales/Ads dashboards)' })
+  async spendSummary(@CurrentActor() actor: AuthPrincipal, @Query('days') daysParam?: string) {
+    const orgId = await this.prisma.resolveOrgId(actor.organizationId);
+    const days = Math.min(Math.max(Number(daysParam) || 30, 1), 365);
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    const [clients, accounts, spendGrouped] = await Promise.all([
+      this.clients.getClients(orgId, undefined, 'ADMIN'),
+      this.prisma.adAccount.findMany({
+        where: { organizationId: orgId },
+        select: {
+          id: true,
+          metaAdAccountId: true,
+          name: true,
+          internalAlias: true,
+          currencyCode: true,
+          normalizedStatus: true,
+          canRunAds: true,
+          currentTrackedBalanceMinor: true,
+          lastSpendSyncAt: true,
+          lastStatusSyncAt: true
+        },
+        orderBy: { name: 'asc' }
+      }),
+      this.prisma.spendFact.groupBy({
+        by: ['adAccountId'],
+        where: { organizationId: orgId, spendDate: { gte: since } },
+        _sum: { amountMinor: true }
+      })
+    ]);
+
+    const spendByAccount = new Map<string, bigint>();
+    for (const row of spendGrouped) {
+      spendByAccount.set(row.adAccountId, row._sum.amountMinor ?? 0n);
+    }
+
+    const accountSummaries = accounts.map((acc) => {
+      const spendMinor = spendByAccount.get(acc.id) ?? 0n;
+      return {
+        id: acc.id,
+        metaAdAccountId: acc.metaAdAccountId,
+        name: acc.name,
+        internalAlias: acc.internalAlias,
+        currencyCode: acc.currencyCode,
+        status: acc.normalizedStatus,
+        canRunAds: acc.canRunAds,
+        trackedBalanceMinor: acc.currentTrackedBalanceMinor.toString(),
+        trackedBalanceInr: Number(acc.currentTrackedBalanceMinor) / 100,
+        periodSpendMinor: spendMinor.toString(),
+        periodSpendInr: Number(spendMinor) / 100,
+        lastSpendSyncAt: acc.lastSpendSyncAt,
+        lastStatusSyncAt: acc.lastStatusSyncAt
+      };
+    });
+
+    const accountById = new Map(accountSummaries.map((a) => [a.id, a]));
+
+    const clientSummaries = clients.map((client: any) => {
+      const linkedAccountIds = new Set<string>();
+      for (const job of client.jobs || []) {
+        for (const alloc of job.allocations || []) {
+          if (alloc.adAccount?.id) linkedAccountIds.add(alloc.adAccount.id);
+        }
+      }
+      const linkedAccounts = Array.from(linkedAccountIds)
+        .map((id) => accountById.get(id))
+        .filter(Boolean);
+      const periodSpendInr = linkedAccounts.reduce((sum, a: any) => sum + (a?.periodSpendInr || 0), 0);
+
+      return {
+        id: client.id,
+        clientReference: client.clientReference,
+        name: client.name,
+        companyName: client.companyName,
+        email: client.email,
+        status: client.status,
+        walletBalanceInr: Number(client.walletBalanceMinor || 0) / 100,
+        allocatedBalanceInr: Number(client.allocatedBalanceMinor || 0) / 100,
+        lockedBalanceInr: Number(client.lockedBalanceMinor || 0) / 100,
+        periodSpendInr,
+        linkedAccounts
+      };
+    });
+
+    return {
+      periodDays: days,
+      since: since.toISOString(),
+      fetchedAt: new Date().toISOString(),
+      clients: clientSummaries,
+      accounts: accountSummaries
+    };
   }
 
   @Get('vendors')

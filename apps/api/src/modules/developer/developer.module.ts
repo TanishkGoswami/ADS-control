@@ -8,9 +8,10 @@ import { LedgerModule } from '../ledger/ledger.module';
 import { MetaModule } from '../meta/meta.module';
 import { AlertsModule } from '../alerts/alerts.module';
 import { ReconciliationModule } from '../reconciliation/reconciliation.module';
+import { PrismaModule } from '../../common/prisma.module';
 
 @Module({
-  imports: [ClientsModule, VendorsModule, LedgerModule, MetaModule, AlertsModule, ReconciliationModule],
+  imports: [PrismaModule, ClientsModule, VendorsModule, LedgerModule, MetaModule, AlertsModule, ReconciliationModule],
   controllers: [DeveloperController, DeveloperPublicController],
   providers: [DeveloperService],
   exports: [DeveloperService]
