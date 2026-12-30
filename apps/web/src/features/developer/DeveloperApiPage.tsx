@@ -22,11 +22,14 @@ type ApiKeyRow = {
 
 const SCOPES = [
   'clients:read',
+  'clients:write',
   'vendors:read',
+  'vendors:write',
   'ledger:read',
   'meta:read',
   'alerts:read',
   'reconciliation:read',
+  'webhooks:write',
 ];
 
 const fetchKeys = async (): Promise<ApiKeyRow[]> => (await apiClient.get('/developer/api-keys')).data;
