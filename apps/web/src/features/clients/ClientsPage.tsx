@@ -746,6 +746,69 @@ export const ClientsPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Mapped Campaigns & Live Budget Tracking */}
+              {(((selectedClient as any).mappedCampaigns?.length || 0) > 0 || Number((selectedClient as any).plannedBudgetMinor || 0) > 0) && (
+                <div className="border border-[#d9e0e8] bg-white rounded-[4px] overflow-hidden">
+                  <div className="p-3 bg-[#f8fafc] border-b border-[#e2e8f0] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-[#0a1317]">
+                        Mapped Campaigns &amp; Live Budget Tracking
+                      </span>
+                      <span className="text-[10px] bg-blue-50 text-[#0064e0] px-1.5 py-0.5 rounded font-mono font-semibold">
+                        {(selectedClient as any).mappedCampaigns?.length || 0} Campaign(s)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                      <span className="text-[#64748b]">
+                        Budget: <strong className="text-[#0a1317]">{formatINR((selectedClient as any).plannedBudgetMinor || 0)}</strong>
+                      </span>
+                      <span className="text-[#64748b]">
+                        Spent: <strong className="text-[#0064e0]">{formatINR((selectedClient as any).trackedCampaignSpendMinor || 0)}</strong>
+                      </span>
+                      <span className="text-[#64748b]">
+                        Remaining: <strong className="text-emerald-700">{formatINR((selectedClient as any).remainingBudgetMinor || 0)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                  {(selectedClient as any).mappedCampaigns?.length > 0 ? (
+                    <div className="divide-y divide-[#f1f5f9]">
+                      {(selectedClient as any).mappedCampaigns.map((mc: any) => {
+                        const status = String(mc.campaignStatus || 'ACTIVE').toUpperCase();
+                        const isActive = status === 'ACTIVE';
+                        return (
+                          <div key={mc.id} className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[#0a1317] truncate">{mc.name}</div>
+                              <div className="text-[10px] text-[#64748b] font-mono">
+                                {mc.adAccountName} · {mc.metaCampaignId}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  isActive
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                }`}
+                              >
+                                {status}
+                              </span>
+                              <span className="font-mono font-bold text-[#0a1317]">
+                                {formatINR(mc.spendMinor || 0)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-3 text-[11px] text-[#64748b]">
+                      Link a campaign in the <strong>Client portal</strong> tab to track live spend and Active/Paused status automatically.
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Active Campaigns & Ad Account Allocations Breakdown */}
               <div className="border border-[#d9e0e8] bg-white rounded-[4px] overflow-hidden">
                 <div className="p-3 bg-[#f8fafc] border-b border-[#e2e8f0] flex items-center justify-between">

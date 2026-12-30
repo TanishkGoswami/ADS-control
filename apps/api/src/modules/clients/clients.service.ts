@@ -40,6 +40,21 @@ export class ClientsService {
           payments: {
             orderBy: { paymentDate: 'desc' }
           },
+          portalCampaigns: {
+            include: {
+              adAccount: {
+                select: {
+                  id: true,
+                  name: true,
+                  internalAlias: true,
+                  metaAdAccountId: true,
+                  normalizedStatus: true,
+                  canRunAds: true
+                }
+              }
+            },
+            orderBy: { createdAt: 'desc' }
+          },
           jobs: {
             include: {
               allocations: {
@@ -68,6 +83,30 @@ export class ClientsService {
         select: { ownerId: true, currentAmountMinor: true, status: true }
       });
 
+      const allMappedMetaCampaignIds = Array.from(
+        new Set(clients.flatMap((c) => c.portalCampaigns.map((pc) => pc.metaCampaignId)).filter(Boolean))
+      );
+      const metaCampaignRows = allMappedMetaCampaignIds.length
+        ? await this.prisma.metaCampaign.findMany({
+            where: { organizationId: orgId, metaCampaignId: { in: allMappedMetaCampaignIds } },
+            select: { id: true, metaCampaignId: true, effectiveStatus: true, rawStatus: true }
+          })
+        : [];
+      const metaCampaignByExternalId = new Map(metaCampaignRows.map((m) => [m.metaCampaignId, m]));
+
+      const metaCampaignIds = metaCampaignRows.map((m) => m.id);
+      const campaignSpendGrouped = metaCampaignIds.length
+        ? await this.prisma.spendFact.groupBy({
+            by: ['metaCampaignId'],
+            where: { organizationId: orgId, metaCampaignId: { in: metaCampaignIds } },
+            _sum: { amountMinor: true }
+          })
+        : [];
+      const spendByMetaCampaignDbId = new Map<string, bigint>();
+      for (const row of campaignSpendGrouped) {
+        if (row.metaCampaignId) spendByMetaCampaignDbId.set(row.metaCampaignId, row._sum.amountMinor ?? 0n);
+      }
+
       const mappedClients = clients.map((client) => {
         const scopedJobs = accessibleAccountIds
           ? client.jobs
@@ -87,6 +126,30 @@ export class ClientsService {
           .reduce((sum, lot) => sum + lot.currentAmountMinor, 0n);
 
         const totalAllocations = scopedJobs.reduce((sum, job) => sum + job.allocations.length, 0);
+        const plannedBudgetMinor = scopedJobs.reduce((sum, job) => sum + BigInt(job.plannedBudgetMinor || 0), 0n);
+
+        const mappedCampaigns = client.portalCampaigns.map((pc) => {
+          const meta = metaCampaignByExternalId.get(pc.metaCampaignId);
+          const spendMinor = meta ? spendByMetaCampaignDbId.get(meta.id) ?? 0n : 0n;
+          return {
+            id: pc.id,
+            name: pc.name,
+            metaCampaignId: pc.metaCampaignId,
+            adAccountId: pc.adAccountId,
+            adAccountName: pc.adAccount?.internalAlias || pc.adAccount?.name || 'Unknown Account',
+            metaAdAccountId: pc.adAccount?.metaAdAccountId || null,
+            accountStatus: pc.adAccount?.normalizedStatus || 'UNKNOWN',
+            campaignStatus: meta?.effectiveStatus || meta?.rawStatus || 'ACTIVE',
+            spendMinor: spendMinor.toString()
+          };
+        });
+
+        const trackedCampaignSpendMinor = mappedCampaigns.reduce(
+          (sum, c) => sum + BigInt(c.spendMinor || 0),
+          0n
+        );
+        const remainingBudgetMinor =
+          plannedBudgetMinor > trackedCampaignSpendMinor ? plannedBudgetMinor - trackedCampaignSpendMinor : 0n;
 
         return {
           id: client.id,
@@ -99,6 +162,10 @@ export class ClientsService {
           walletBalanceMinor: client.wallet?.balanceMinor?.toString() || '0',
           allocatedBalanceMinor: allocatedMinor.toString(),
           lockedBalanceMinor: lockedMinor.toString(),
+          plannedBudgetMinor: plannedBudgetMinor.toString(),
+          trackedCampaignSpendMinor: trackedCampaignSpendMinor.toString(),
+          remainingBudgetMinor: remainingBudgetMinor.toString(),
+          mappedCampaigns,
           allocationsCount: totalAllocations,
           jobsCount: scopedJobs.length,
           paymentsCount: client.payments.length,

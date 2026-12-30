@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { CheckCircle2, KeyRound, Megaphone, Plus, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, KeyRound, Megaphone, Plus, Share2, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { apiClient } from '../../lib/api';
 import { Chip, StatusDot } from '../../components/badges/chip';
 import { SimpleComboBox } from '../../components/combobox/combobox';
@@ -33,6 +33,41 @@ export function ClientPortalSettings({ clientId, clientEmail }: { clientId: stri
   });
   const login = settings.data?.login;
   const [editLogin, setEditLogin] = useState(false);
+  const [showShareBox, setShowShareBox] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState(false);
+  const [shareUrl, setShareUrl] = useState(() =>
+    typeof window !== 'undefined' && !window.location.hostname.includes('localhost')
+      ? window.location.origin
+      : 'https://adscontrol.metabulluniverse.si'
+  );
+  const [sharePassword, setSharePassword] = useState('');
+
+  const buildShareMessage = (targetEmail: string, targetPassword: string) => {
+    const campaignNames = (settings.data?.campaigns || []).map((c) => `• ${c.name}`).join('\n');
+    const lines = [
+      'Hello! Your Meta Ads Live Dashboard is ready.',
+      '',
+      `Login URL: ${shareUrl.trim() || 'https://adscontrol.metabulluniverse.si'}`,
+      `Email / ID: ${targetEmail || '—'}`,
+      `Password: ${targetPassword || '(enter your password)'}`,
+    ];
+    if (campaignNames) {
+      lines.push('', 'Shared Campaigns:', campaignNames);
+    }
+    lines.push('', 'Please keep these credentials secure.');
+    return lines.join('\n');
+  };
+
+  const copyShareMessage = async (targetEmail: string, targetPassword: string) => {
+    const text = buildShareMessage(targetEmail, targetPassword);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg(true);
+      window.setTimeout(() => setCopiedMsg(false), 2000);
+    } catch {
+      window.prompt('Copy this message:', text);
+    }
+  };
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -148,24 +183,40 @@ export function ClientPortalSettings({ clientId, clientEmail }: { clientId: stri
           </div>
 
           {!editLogin && (
-            <button
-              type="button"
-              className={
-                login
-                  ? 'inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:border-[#0064e0] hover:text-[#0064e0]'
-                  : 'inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0064e0] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#0052b8]'
-              }
-              onClick={() => {
-                setEmail(login?.email ?? clientEmail);
-                setPassword('');
-                setShowPassword(false);
-                setSavedLogin(false);
-                setEditLogin(true);
-              }}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {login ? 'Manage login' : 'Create login'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {login && (
+                <button
+                  type="button"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:border-[#0064e0] hover:text-[#0064e0]"
+                  onClick={() => {
+                    setShowShareBox((prev) => !prev);
+                    setCopiedMsg(false);
+                  }}
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  Share
+                </button>
+              )}
+              <button
+                type="button"
+                className={
+                  login
+                    ? 'inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:border-[#0064e0] hover:text-[#0064e0]'
+                    : 'inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0064e0] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#0052b8]'
+                }
+                onClick={() => {
+                  setEmail(login?.email ?? clientEmail);
+                  setPassword('');
+                  setShowPassword(false);
+                  setSavedLogin(false);
+                  setShowShareBox(false);
+                  setEditLogin(true);
+                }}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {login ? 'Manage login' : 'Create login'}
+              </button>
+            </div>
           )}
         </div>
 
@@ -176,6 +227,7 @@ export function ClientPortalSettings({ clientId, clientEmail }: { clientId: stri
               event.preventDefault();
               void update(async () => {
                 await apiClient.post(`${endpoint}/login`, { email, password });
+                setSharePassword(password);
                 setSavedLogin(true);
               }, 'Login saved. Share the app link, email and password with your client.', 'Could not save the login. Try again.');
             }}
@@ -235,6 +287,17 @@ export function ClientPortalSettings({ clientId, clientEmail }: { clientId: stri
                   {login ? 'Save new password' : 'Create login'}
                 </button>
               )}
+              {(password || savedLogin) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void copyShareMessage(email || login?.email || '', password)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                >
+                  {copiedMsg ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedMsg ? 'Copied!' : 'Copy share message'}
+                </button>
+              )}
               <button
                 type="button"
                 className="inline-flex h-8 items-center rounded-lg border border-[#d9e0e8] bg-white px-3 text-xs font-medium text-[#334155] hover:bg-[#f8fafc]"
@@ -267,6 +330,63 @@ export function ClientPortalSettings({ clientId, clientEmail }: { clientId: stri
               )}
             </div>
           </form>
+        )}
+
+        {showShareBox && !editLogin && login && (
+          <div className="mt-4 max-w-lg rounded-lg border border-[#e4e7eb] bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#0f172a]">Share Client Login Credentials</span>
+              <button
+                type="button"
+                className="text-[11px] text-[#64748b] hover:text-[#0f172a]"
+                onClick={() => setShowShareBox(false)}
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-[11px] font-semibold text-[#334155]">
+                Portal URL
+                <input
+                  type="url"
+                  className={field}
+                  value={shareUrl}
+                  onChange={(e) => setShareUrl(e.target.value)}
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#334155]">
+                Password to include
+                <input
+                  type="text"
+                  placeholder="Paste or type password"
+                  className={field}
+                  value={sharePassword}
+                  onChange={(e) => setSharePassword(e.target.value)}
+                />
+              </label>
+            </div>
+            <pre className="whitespace-pre-wrap rounded-lg border border-[#e2e8f0] bg-[#f8fafc] p-3 font-mono text-[11px] leading-relaxed text-[#1e293b]">
+              {buildShareMessage(login.email, sharePassword)}
+            </pre>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void copyShareMessage(login.email, sharePassword)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0064e0] px-3.5 text-xs font-semibold text-white hover:bg-[#0052b8]"
+              >
+                {copiedMsg ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedMsg ? 'Copied!' : 'Copy message'}
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(buildShareMessage(login.email, sharePassword))}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                Send on WhatsApp
+              </a>
+            </div>
+          </div>
         )}
       </section>
 

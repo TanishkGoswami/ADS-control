@@ -357,10 +357,17 @@ export class DeveloperPublicController {
           if (alloc.adAccount?.id) linkedAccountIds.add(alloc.adAccount.id);
         }
       }
+      for (const mc of client.mappedCampaigns || []) {
+        if (mc.adAccountId) linkedAccountIds.add(mc.adAccountId);
+      }
       const linkedAccounts = Array.from(linkedAccountIds)
         .map((id) => accountById.get(id))
         .filter(Boolean);
-      const periodSpendInr = linkedAccounts.reduce((sum, a: any) => sum + (a?.periodSpendInr || 0), 0);
+      const accountSpendInr = linkedAccounts.reduce((sum, a: any) => sum + (a?.periodSpendInr || 0), 0);
+      const campaignSpendInr = Number(client.trackedCampaignSpendMinor || 0) / 100;
+      const periodSpendInr = campaignSpendInr > 0 ? campaignSpendInr : accountSpendInr;
+      const plannedBudgetInr = Number(client.plannedBudgetMinor || 0) / 100;
+      const remainingBudgetInr = Math.max(0, plannedBudgetInr - periodSpendInr);
 
       return {
         id: client.id,
@@ -372,7 +379,18 @@ export class DeveloperPublicController {
         walletBalanceInr: Number(client.walletBalanceMinor || 0) / 100,
         allocatedBalanceInr: Number(client.allocatedBalanceMinor || 0) / 100,
         lockedBalanceInr: Number(client.lockedBalanceMinor || 0) / 100,
+        plannedBudgetInr,
+        remainingBudgetInr,
         periodSpendInr,
+        mappedCampaigns: (client.mappedCampaigns || []).map((mc: any) => ({
+          id: mc.id,
+          name: mc.name,
+          metaCampaignId: mc.metaCampaignId,
+          adAccountName: mc.adAccountName,
+          accountStatus: mc.accountStatus,
+          campaignStatus: mc.campaignStatus,
+          spendInr: Number(mc.spendMinor || 0) / 100
+        })),
         linkedAccounts
       };
     });

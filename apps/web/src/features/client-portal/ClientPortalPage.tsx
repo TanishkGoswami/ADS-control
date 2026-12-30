@@ -151,7 +151,7 @@ export function ClientPortalPage() {
         </div>}
 
         {data && <>
-          <div className="grid gap-px border border-[#d9e0e8] bg-[#d9e0e8] sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-px border border-[#d9e0e8] bg-[#d9e0e8] sm:grid-cols-2 lg:grid-cols-5">
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Meta ad spend</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{available.length ? money(spend) : '—'}</p></div>
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Funds added (period)</p>
@@ -160,6 +160,16 @@ export function ClientPortalPage() {
               </p></div>
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Available wallet balance</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{data.wallet ? money(Number(data.wallet.balanceMinor) / 100, data.wallet.currencyCode) : '—'}</p></div>
+            <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Remaining fund</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-[#0064e0]">
+                {data.wallet
+                  ? money(Math.max(0, Number(data.wallet.balanceMinor) / 100 - spend), data.wallet.currencyCode)
+                  : '—'}
+              </p>
+              {data.wallet && (
+                <p className="mt-0.5 text-[11px] text-slate-500">Wallet minus period spend</p>
+              )}
+            </div>
             <div className="bg-white p-4"><p className="text-xs font-semibold text-slate-600">Link clicks</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{available.length ? integer.format(available.reduce((sum, row) => sum + (row.totals?.linkClicks ?? 0), 0)) : '—'}</p></div>
           </div>
