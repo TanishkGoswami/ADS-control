@@ -148,6 +148,81 @@ export class DeveloperPublicController {
     };
   }
 
+  @Post('clients/payments')
+  @ApiScopes('clients:write')
+  @ApiOperation({ summary: 'Idempotently record a confirmed CRM client payment into wallet & double-entry ledger' })
+  async recordClientPayment(
+    @CurrentActor() actor: AuthPrincipal,
+    @Body()
+    body: {
+      clientReference?: string;
+      paymentReference?: string;
+      amountRupees?: number;
+      serviceFeeRupees?: number;
+      notes?: string;
+    }
+  ) {
+    const clientReference = String(body?.clientReference || '').trim();
+    const paymentReference = String(body?.paymentReference || '').trim();
+    const amountRupees = Number(body?.amountRupees);
+    const serviceFeeRupees = body?.serviceFeeRupees !== undefined ? Number(body.serviceFeeRupees) : 0;
+
+    if (!clientReference || !paymentReference) {
+      throw new BadRequestException('clientReference and paymentReference are required');
+    }
+    if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
+      throw new BadRequestException('amountRupees must be a positive number');
+    }
+    if (!Number.isFinite(serviceFeeRupees) || serviceFeeRupees < 0 || serviceFeeRupees > amountRupees) {
+      throw new BadRequestException('serviceFeeRupees must be between 0 and amountRupees');
+    }
+
+    const orgId = await this.prisma.resolveOrgId(actor.organizationId);
+    const existingPayment = await this.prisma.clientPayment.findFirst({
+      where: { organizationId: orgId, paymentReference }
+    });
+    if (existingPayment) {
+      return {
+        action: 'already_recorded',
+        payment: {
+          id: existingPayment.id,
+          clientId: existingPayment.clientId,
+          paymentReference: existingPayment.paymentReference,
+          totalAmountMinor: existingPayment.totalAmountMinor.toString(),
+          adsFundMinor: existingPayment.adsFundMinor.toString(),
+          serviceFeeMinor: existingPayment.serviceFeeMinor.toString()
+        }
+      };
+    }
+
+    const client = await this.prisma.client.findFirst({
+      where: { organizationId: orgId, clientReference }
+    });
+    if (!client) {
+      throw new NotFoundException(`No ADS Control client found for reference ${clientReference}`);
+    }
+
+    const payment = await this.clients.recordPayment(orgId, {
+      clientId: client.id,
+      paymentReference,
+      amountRupees,
+      serviceFeeRupees,
+      notes: body.notes?.trim() || `Synced from Management-CRM (${paymentReference})`
+    });
+
+    return {
+      action: 'recorded',
+      payment: {
+        id: payment.id,
+        clientId: payment.clientId,
+        paymentReference: payment.paymentReference,
+        totalAmountMinor: payment.totalAmountMinor.toString(),
+        adsFundMinor: payment.adsFundMinor.toString(),
+        serviceFeeMinor: payment.serviceFeeMinor.toString()
+      }
+    };
+  }
+
   @Get('spend-summary')
   @ApiScopes('meta:read')
   @ApiOperation({ summary: 'Aggregated client wallet & Meta ad account spend summary (for CRM Sales/Ads dashboards)' })
