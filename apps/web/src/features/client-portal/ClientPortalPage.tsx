@@ -187,7 +187,6 @@ export function ClientPortalPage() {
                       <strong className={estimatedDaysLeft <= 3 ? 'text-rose-600' : 'text-slate-700'}>
                         ~{estimatedDaysLeft} {estimatedDaysLeft === 1 ? 'day' : 'days'} left
                       </strong>
-                      {` at ${money(dailyBurnRate, data.wallet?.currencyCode || currency)}/day`}
                     </>
                   )}
                 </p>
@@ -227,27 +226,15 @@ export function ClientPortalPage() {
             <h2 className="px-4 py-3 font-semibold">Campaigns</h2>
             <table className="w-full min-w-[750px] text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-700">
-                <tr>{['Campaign', 'Status', 'Budget / Remaining', 'Spend', 'Impressions', 'Reach', 'Link clicks', 'Meta-reported results'].map((label) =>
+                <tr>{['Campaign', 'Status', 'Spend', 'Impressions', 'Reach', 'Link clicks', 'Meta-reported results'].map((label) =>
                   <th key={label} scope="col" className="px-4 py-2">{label}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {campaigns.map(({ id, name, status, hasDisapprovedAd, dailyBudgetMinor, lifetimeBudgetMinor, budgetRemainingMinor, totals }) => <tr key={id}>
+                {campaigns.map(({ id, name, status, hasDisapprovedAd, totals }) => <tr key={id}>
                   <th scope="row" className="px-4 py-3 font-semibold">{name}</th>
                   <td className="px-4 py-3">
                     <span className="capitalize">{status?.replace(/_/g, ' ').toLowerCase() || 'Unavailable'}</span>
                     {hasDisapprovedAd && <span className="mt-1 block text-xs font-semibold text-red-700">Contains a disapproved ad</span>}
-                  </td>
-                  <td className="px-4 py-3 text-xs tabular-nums">
-                    <div>
-                      {lifetimeBudgetMinor
-                        ? money(Number(lifetimeBudgetMinor) / 100)
-                        : dailyBudgetMinor
-                          ? `${money(Number(dailyBudgetMinor) / 100)}/day`
-                          : 'Ad-set level'}
-                    </div>
-                    {budgetRemainingMinor && (
-                      <div className="text-slate-500">Rem: {money(Number(budgetRemainingMinor) / 100)}</div>
-                    )}
                   </td>
                   <td className="px-4 py-3 tabular-nums">{totals ? money(totals.spend) : '—'}</td>
                   <td className="px-4 py-3 tabular-nums">{totals ? integer.format(totals.impressions) : '—'}</td>
