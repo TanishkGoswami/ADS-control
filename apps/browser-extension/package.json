@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b && vite build",
+    "build": "node init && tsc -b && vite build",
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "package": "pnpm run build && node scripts/package.mjs"
   },

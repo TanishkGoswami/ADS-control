@@ -14,7 +14,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node init && tsc -b",
     "test": "node --import tsx --test test/money.test.ts",
     "clean": "rimraf dist"
   },
