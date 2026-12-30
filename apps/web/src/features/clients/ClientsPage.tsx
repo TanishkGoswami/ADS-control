@@ -769,7 +769,7 @@ export const ClientsPage: React.FC = () => {
                   </button>
                 </div>
 
-                {(!selectedClient.jobs || selectedClient.jobs.length === 0 || selectedClient.jobs.every((j: any) => !j.allocations?.length)) ? (
+                {(!selectedClient.jobs || selectedClient.jobs.length === 0) ? (
                   <div className="p-6 text-center text-xs text-[#64748b] space-y-2">
                     <p>No ad account allocations found for this client yet.</p>
                     {Number(selectedClient.walletBalanceMinor) > 0 && (
@@ -800,6 +800,11 @@ export const ClientsPage: React.FC = () => {
                         </div>
 
                         {/* Allocations Table */}
+                        {(!job.allocations || job.allocations.length === 0) ? (
+                          <div className="border border-dashed border-[#cbd5e1] bg-[#f8fafc] rounded p-3 text-center text-[11px] text-[#64748b]">
+                            Synced planned budget: <strong className="font-mono text-[#0a1317]">{formatINR(job.plannedBudgetMinor)}</strong> · No Meta Ad Account allocated yet.
+                          </div>
+                        ) : (
                         <div className="border border-[#e2e8f0] rounded overflow-hidden">
                           <table className="w-full text-left text-xs border-collapse">
                             <thead>
@@ -874,6 +879,7 @@ export const ClientsPage: React.FC = () => {
                             </tbody>
                           </table>
                         </div>
+                        )}
                       </div>
                     ))}
                   </div>
