@@ -42,7 +42,7 @@ export class DeveloperPublicController {
 
   @Post('clients')
   @ApiScopes('clients:write')
-  @ApiOperation({ summary: 'Idempotently create or update a client by clientReference (for CRM sync)' })
+  @ApiOperation({ summary: 'Idempotently create or update a client (+ optional budget job & payment) by clientReference (for CRM sync)' })
   async upsertClient(
     @CurrentActor() actor: AuthPrincipal,
     @Body()
@@ -52,6 +52,12 @@ export class DeveloperPublicController {
       companyName?: string | null;
       email?: string | null;
       phone?: string | null;
+      plannedBudgetRupees?: number;
+      jobTitle?: string | null;
+      paymentReference?: string | null;
+      paymentAmountRupees?: number;
+      serviceFeeRupees?: number;
+      paymentNotes?: string | null;
     }
   ) {
     const clientReference = String(body?.clientReference || '').trim();
@@ -66,24 +72,85 @@ export class DeveloperPublicController {
       include: { wallet: true }
     });
 
+    let action: 'created' | 'updated' = 'created';
+    let client: any;
     if (existing) {
-      const updated = await this.clients.updateClient(orgId, existing.id, {
+      client = await this.clients.updateClient(orgId, existing.id, {
         name,
         companyName: body.companyName ?? undefined,
         email: body.email ?? undefined,
         phone: body.phone ?? undefined
       });
-      return { action: 'updated', client: updated };
+      action = 'updated';
+    } else {
+      client = await this.clients.createClient(orgId, {
+        clientReference,
+        name,
+        companyName: body.companyName || undefined,
+        email: body.email || undefined,
+        phone: body.phone || undefined
+      });
     }
 
-    const created = await this.clients.createClient(orgId, {
-      clientReference,
-      name,
-      companyName: body.companyName || undefined,
-      email: body.email || undefined,
-      phone: body.phone || undefined
-    });
-    return { action: 'created', client: created };
+    // 1. Idempotently upsert planned budget as a ClientJob so it shows in Payments & budgets tab
+    let job: { id: string; jobCode: string; title: string; plannedBudgetMinor: string } | null = null;
+    const plannedBudgetRupees = Number(body?.plannedBudgetRupees);
+    if (Number.isFinite(plannedBudgetRupees) && plannedBudgetRupees > 0) {
+      const jobCode = `JOB-${clientReference}`.slice(0, 64);
+      const plannedBudgetMinor = BigInt(Math.round(plannedBudgetRupees * 100));
+      const title = String(body?.jobTitle || `${name} Ads Campaign`).trim().slice(0, 160);
+      const upsertedJob = await this.prisma.clientJob.upsert({
+        where: { organizationId_jobCode: { organizationId: orgId, jobCode } },
+        update: { title, plannedBudgetMinor, status: 'ACTIVE' },
+        create: {
+          organizationId: orgId,
+          clientId: client.id,
+          jobCode,
+          title,
+          plannedBudgetMinor,
+          status: 'ACTIVE'
+        }
+      });
+      job = {
+        id: upsertedJob.id,
+        jobCode: upsertedJob.jobCode,
+        title: upsertedJob.title,
+        plannedBudgetMinor: upsertedJob.plannedBudgetMinor.toString()
+      };
+    }
+
+    // 2. Optionally record confirmed payment idempotently into wallet + double-entry ledger
+    let paymentAction: 'recorded' | 'already_recorded' | null = null;
+    const paymentRef = String(body?.paymentReference || '').trim();
+    const paymentAmountRupees = Number(body?.paymentAmountRupees);
+    const serviceFeeRupees = body?.serviceFeeRupees !== undefined ? Number(body.serviceFeeRupees) : 0;
+    if (paymentRef && Number.isFinite(paymentAmountRupees) && paymentAmountRupees > 0) {
+      const existingPayment = await this.prisma.clientPayment.findFirst({
+        where: { organizationId: orgId, paymentReference: paymentRef }
+      });
+      if (existingPayment) {
+        paymentAction = 'already_recorded';
+      } else {
+        const safeFee =
+          Number.isFinite(serviceFeeRupees) && serviceFeeRupees >= 0 && serviceFeeRupees <= paymentAmountRupees
+            ? serviceFeeRupees
+            : 0;
+        await this.clients.recordPayment(orgId, {
+          clientId: client.id,
+          paymentReference: paymentRef,
+          amountRupees: paymentAmountRupees,
+          serviceFeeRupees: safeFee,
+          notes: body?.paymentNotes?.trim() || `Synced from Management-CRM (${paymentRef})`
+        });
+        paymentAction = 'recorded';
+      }
+    }
+
+    await this.cache.delPattern('clients:*');
+    await this.cache.delPattern('meta-funding:*');
+    await this.cache.delPattern('reports:*');
+
+    return { action, client, job, paymentAction };
   }
 
   @Post('clients/assign-access')

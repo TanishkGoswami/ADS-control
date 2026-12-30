@@ -299,80 +299,105 @@ export const CampaignSpendModal: React.FC<CampaignSpendModalProps> = ({
             <>
               {/* KPI Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="bg-white border border-[#e2e8f0] rounded-md p-3.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#64748b] font-semibold">
+                <div
+                  className="bg-white border border-[#e2e8f0] rounded-[5px] p-3.5"
+                  title="Total amount spent on Meta ads during the selected date range."
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[#475569] font-semibold uppercase tracking-wide">
                     <span>{report.campaign ? 'Campaign Spend' : 'Total Account Spend'}</span>
-                    <Target className="w-3.5 h-3.5 text-[#0064e0]" />
+                    <Target className="w-3.5 h-3.5 text-[#0064e0] shrink-0" />
                   </div>
-                  <div className="mt-1.5 text-lg font-bold text-[#0f172a] tabular-nums">
+                  <div className="mt-1.5 text-xl font-bold text-[#0f172a] tabular-nums">
                     {formatMajor(report.totals.spend)}
                   </div>
-                  <div className="mt-1 text-[11px] text-[#64748b]">
-                    {report.range.from} → {report.range.to}
+                  <div className="mt-1 text-[11px] text-[#64748b] leading-snug">
+                    Spent in selected dates ({report.range.from} → {report.range.to})
                     {spendSharePct !== null && (
-                      <span className="ml-1 text-[#0064e0] font-medium">({spendSharePct}% of account spend)</span>
+                      <span className="block text-[#0064e0] font-medium mt-0.5">
+                        {spendSharePct}% of total account spend
+                      </span>
                     )}
                   </div>
                 </div>
 
-                <div className="bg-white border border-[#e2e8f0] rounded-md p-3.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#64748b] font-semibold">
-                    <span>{report.campaign ? 'Campaign Meta Budget' : 'Active Campaigns'}</span>
-                    <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
+                <div
+                  className="bg-white border border-[#e2e8f0] rounded-[5px] p-3.5"
+                  title="Meta budget limit configured on this campaign. 'Set per ad set' means budget is controlled inside each ad set instead of at campaign level."
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[#475569] font-semibold uppercase tracking-wide">
+                    <span>{report.campaign ? 'Campaign Budget Limit' : 'Active Campaigns'}</span>
+                    <BarChart3 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                   </div>
                   {report.campaign ? (
                     <>
-                      <div className="mt-1.5 text-lg font-bold text-[#0f172a] tabular-nums">
+                      <div className="mt-1.5 text-xl font-bold text-[#0f172a] tabular-nums">
                         {report.campaign.lifetimeBudgetMinor
                           ? formatMinor(report.campaign.lifetimeBudgetMinor)
                           : report.campaign.dailyBudgetMinor
                             ? `${formatMinor(report.campaign.dailyBudgetMinor)}/day`
-                            : 'Ad-set level'}
+                            : 'Set per ad set'}
                       </div>
-                      <div className="mt-1 text-[11px] text-[#64748b]">
-                        Remaining:{' '}
-                        <strong className="text-[#0f172a]">
-                          {report.campaign.budgetRemainingMinor ? formatMinor(report.campaign.budgetRemainingMinor) : 'N/A'}
-                        </strong>
+                      <div className="mt-1 text-[11px] text-[#64748b] leading-snug">
+                        {report.campaign.lifetimeBudgetMinor || report.campaign.dailyBudgetMinor
+                          ? (
+                            <>
+                              Remaining:{' '}
+                              <strong className="text-[#0f172a]">
+                                {report.campaign.budgetRemainingMinor ? formatMinor(report.campaign.budgetRemainingMinor) : 'N/A'}
+                              </strong>
+                            </>
+                          )
+                          : 'Controlled inside ad sets (ABO)'}
                         {' · '}
-                        <span className="capitalize">{report.campaign.status.toLowerCase().replace(/_/g, ' ')}</span>
+                        <span className="capitalize font-medium text-[#334155]">
+                          {report.campaign.status.toLowerCase().replace(/_/g, ' ')}
+                        </span>
                       </div>
                     </>
                   ) : (
                     <>
-                      <div className="mt-1.5 text-lg font-bold text-[#0f172a] tabular-nums">
+                      <div className="mt-1.5 text-xl font-bold text-[#0f172a] tabular-nums">
                         {report.campaignBreakdown.length} with spend
                       </div>
-                      <div className="mt-1 text-[11px] text-[#64748b]">
-                        {campaigns.length} total campaigns in account
+                      <div className="mt-1 text-[11px] text-[#64748b] leading-snug">
+                        Out of {campaigns.length} total campaigns in this account
                       </div>
                     </>
                   )}
                 </div>
 
-                <div className="bg-white border border-[#e2e8f0] rounded-md p-3.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#64748b] font-semibold">
-                    <span>Account Funds Added</span>
-                    <Wallet className="w-3.5 h-3.5 text-emerald-600" />
+                <div
+                  className="bg-white border border-[#e2e8f0] rounded-[5px] p-3.5"
+                  title="Total money topped up into this Ad Account wallet during the selected date range (not all-time)."
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[#475569] font-semibold uppercase tracking-wide">
+                    <span>Funds Added (Range)</span>
+                    <Wallet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   </div>
-                  <div className="mt-1.5 text-lg font-bold text-emerald-700 tabular-nums">
+                  <div className="mt-1.5 text-xl font-bold text-emerald-700 tabular-nums">
                     {formatMinor(report.accountFunds.fundsAddedInRangeMinor)}
                   </div>
-                  <div className="mt-1 text-[11px] text-[#64748b]">
-                    {report.accountFunds.topupsCountInRange} tracked top-up(s) in range (Ad Account wallet)
+                  <div className="mt-1 text-[11px] text-[#64748b] leading-snug">
+                    {report.accountFunds.topupsCountInRange} top-up(s) added between {report.range.from} &amp; {report.range.to}
                   </div>
                 </div>
 
-                <div className="bg-white border border-[#e2e8f0] rounded-md p-3.5">
-                  <div className="flex items-center justify-between text-[11px] text-[#64748b] font-semibold">
-                    <span>Account Available Balance</span>
-                    <Wallet className="w-3.5 h-3.5 text-[#0064e0]" />
+                <div
+                  className="bg-white border border-[#e2e8f0] rounded-[5px] p-3.5"
+                  title="Live spendable balance currently sitting inside this Meta Ad Account right now."
+                >
+                  <div className="flex items-center justify-between text-[11px] text-[#475569] font-semibold uppercase tracking-wide">
+                    <span>Balance Left Now</span>
+                    <Wallet className="w-3.5 h-3.5 text-[#0064e0] shrink-0" />
                   </div>
-                  <div className="mt-1.5 text-lg font-bold text-[#0f172a] tabular-nums">
+                  <div className="mt-1.5 text-xl font-bold text-[#0f172a] tabular-nums">
                     {formatMinor(report.accountFunds.availableBalanceMinor)}
                   </div>
-                  <div className="mt-1 text-[11px] text-[#64748b]">
-                    Live Meta balance · Lots: {formatMinor(report.accountFunds.allocatedLotsMinor)}
+                  <div className="mt-1 text-[11px] text-[#64748b] leading-snug">
+                    Live Meta balance left to spend
+                    <span className="block text-[#94a3b8] mt-0.5">
+                      Allocated funds tracked: {formatMinor(report.accountFunds.allocatedLotsMinor)}
+                    </span>
                   </div>
                 </div>
               </div>
